@@ -121,6 +121,7 @@
       else if (u.protocol === 'tel:') cat = 'tel';
       else if (u.host.replace(/^www\./, '') !== here) { cat = 'outbound'; host = (u.host + u.pathname).replace(/\/$/, '').slice(0, 80); }
     } catch (e) { return; }
+    if (el.hasAttribute('data-download')) cat = 'download';
     if (cat === 'link') {
       if (el.closest('.navbar, .mobile-nav')) cat = el.matches('.btn') ? 'cta' : 'nav';
       else if (el.closest('.site-footer')) cat = 'footer';

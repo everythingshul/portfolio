@@ -8,6 +8,8 @@
 //   scheduled(): daily cleanup of old data, weekly summary email
 // Stored in the STATS D1 database (see schema.sql). No IPs, names or cookies are ever stored.
 
+import { downloadStats } from './downloads.js';
+
 const MAX_BODY = 16 * 1024;
 const MAX_EVENTS = 30;
 const DAY = 86400000;
@@ -20,7 +22,7 @@ const sidOk = (s) => /^[A-Za-z0-9]{8,24}$/.test(s || '');
 const TYPES = { pv: 'pageview', pe: 'pageend', sc: 'scroll', pj: 'project', dw: 'dwell', ck: 'click', vd: 'video', sh: 'share', fm: 'form', ch: 'chat', er: 'error', vt: 'vital' };
 const NO_INTERACT = new Set(['pageview', 'pageend', 'scroll', 'project', 'dwell', 'error', 'vital']);
 
-const BOTS = /bot\b|crawl|spider|slurp|headless|lighthouse|pingdom|uptime|monitor|preview|fetch|curl|wget|python|java\/|go-http|okhttp|httpclient|axios|node-fetch|facebookexternalhit|whatsapp|telegram|slackbot|twitterbot|discordbot|linkedinbot|skype|embedly|bingpreview|google-read|gtmetrix|semrush|ahrefs|mj12|yandex|baidu|petalbot|bytespider|applebot|duckduckbot|phantomjs|puppeteer|playwright/i;
+export const BOTS = /bot\b|crawl|spider|slurp|headless|lighthouse|pingdom|uptime|monitor|preview|fetch|curl|wget|python|java\/|go-http|okhttp|httpclient|axios|node-fetch|facebookexternalhit|whatsapp|telegram|slackbot|twitterbot|discordbot|linkedinbot|skype|embedly|bingpreview|google-read|gtmetrix|semrush|ahrefs|mj12|yandex|baidu|petalbot|bytespider|applebot|duckduckbot|phantomjs|puppeteer|playwright/i;
 
 export function parseUA(ua, width, touch) {
   let browser = 'Other';
@@ -257,6 +259,7 @@ export async function computeStats(db, { from, to, tz = 0, compare = true, bound
     chat: { ...(res[22][0] || {}), topics: res[21] }, form: res[23][0] || {}, vitals, errors: res[25],
     video: res[26][0] || {}, shareMethods: res[27], sessionLength: res[30],
   };
+  out.downloads = await downloadStats(db, from, to).catch(() => null);   // null until the downloads table exists
   if (compare) {
     const span = to - from;
     out.previous = await totals(db, from - span, from);
