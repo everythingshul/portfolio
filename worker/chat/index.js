@@ -22,7 +22,7 @@ import { upsertLead } from './billing.js';
 import { billingAdmin } from './billing-admin.js';
 import { publicInvoice, respondToQuote, createCheckout, createIntent, confirmIntent, stripeWebhook, billingDaily } from './billing-pay.js';
 import { buildXlsx, XLSX_TYPE } from './xlsx.js';
-import { downloadClick } from './downloads.js';
+import { downloadClick, appsList, appUpload, appRemove, appMeta, serveApp } from './downloads.js';
 import { ingest, computeStats, liveStats, recentSessions, sessionTimeline, exportData, resetStats, purgeOld } from './stats.js';
 
 const MAX_TEXT = 1500;
@@ -354,6 +354,22 @@ async function admin(request, url, env, h) {
     if (!conv) return json({ error: 'Not found' }, 404, h);
     if (conv.unread) { conv.unread = false; await putConv(env, conv, false); }
     return json(conv, 200, h);
+  }
+
+  // the apps that visitors can download (Apps tab): upload a new version, replace it, or take it off
+  if (path.startsWith('/admin/apps')) {
+    try {
+      if (path === '/admin/apps' && request.method === 'GET') return json({ apps: await appsList(env) }, 200, h);
+      if (path === '/admin/apps/upload' && request.method === 'POST') return json(await appUpload(request, url, env), 200, h);
+      if (path === '/admin/apps/remove' && request.method === 'POST') { const b = await request.json().catch(() => ({})); await appRemove(env, String(b.app || '')); return json({ ok: true }, 200, h); }
+      if (path === '/admin/apps/file' && request.method === 'GET') {   // a copy for you to check, not counted as a download
+        const id = url.searchParams.get('app') || ''; const meta = await appMeta(env, id);
+        if (!meta) return json({ error: 'No file uploaded.' }, 404, h);
+        const r = serveApp(env, null, id, meta); const hh = new Headers(r.headers); Object.entries(h).forEach(([k, v]) => hh.set(k, v));
+        return new Response(r.body, { status: 200, headers: hh });
+      }
+    } catch (e) { return json({ error: e.status ? e.message : 'Something went wrong.' }, e.status || 500, h); }
+    return json({ error: 'Not found' }, 404, h);
   }
 
   if (path.startsWith('/admin/b/')) {

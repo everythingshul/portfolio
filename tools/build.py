@@ -11,7 +11,7 @@ SITE = 'https://everythingshul.com'
 
 PROJECTS = [
     dict(id='airchat', name='AirChat', full='AirChat — Offline Chat for Flights', kind='Offline chat app', new=True,
-         url=SITE + '/#airchat', shown='Android app · version 2.1',
+         url=SITE + '/#airchat', shown='Android app',
          desc='A chat app for people on a plane: no Wi-Fi and no mobile data needed. Phones find each other nearby over Bluetooth, so passengers can chat, share pictures, send voice notes, start groups and share files, all in airplane mode.',
          features=['Works in airplane mode, no internet needed', 'Find the person next to you and pair with a code', 'Pictures, voice notes and files up to 5 MB', 'Groups, replies and typing indicators'],
          download=dict(label='Download the app', file='assets/downloads/AirChat.apk'),

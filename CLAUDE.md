@@ -73,7 +73,7 @@ non-profits") — all were explicitly removed per client request. Don't reintrod
    client's own recording, used as sent. Instead of "Visit site" it has a **Download the app** button (`download=` in PROJECTS): the link is
    rewritten by js/main.js to the chat Worker's `GET /dl/airchat`, which counts every click (D1 table `downloads`, robots flagged and not
    counted), emails the owner the details (time, country/city, device, browser, language, where the button was; never an IP) and redirects to
-   the file `assets/downloads/AirChat.apk` (or `AIRCHAT_APK_URL` on the Worker, e.g. a GitHub release link). If the file is not there yet the
+   the file: first the one uploaded in /admin/ -> **Apps** (stored in KV in 20 MB pieces, up to 95 MB; replacing it deletes the old pieces, visitors always get the newest upload), else `AIRCHAT_APK_URL` on the Worker (e.g. a GitHub release link), else `assets/downloads/AirChat.apk` on the site. If the file is not there yet the
    visitor gets a friendly page and the email says "file missing". The count shows in /admin/ -> Analytics -> Conversions -> App downloads
    (worker/chat/downloads.js). To add another downloadable app, add it to APPS in downloads.js and give its PROJECTS entry a `download=`.
 00. **Get A Bus NY** (`getabusny.com`) is the newest card and sits on top as 08 (charter bus booking platform; its tour video is the
