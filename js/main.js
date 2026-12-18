@@ -380,3 +380,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
 });
+
+/* App download buttons: the link goes through our server so every click is counted and we are emailed the details, then the visitor is sent to the file. */
+document.addEventListener('DOMContentLoaded', () => {
+  const ep = String(window.ES_CHAT_ENDPOINT || '').replace(/\/$/, '');
+  if (!ep) return;   // no server address yet: the plain link to the file still works
+  document.querySelectorAll('[data-download]').forEach((a) => { a.href = `${ep}/dl/${encodeURIComponent(a.dataset.download)}?from=${encodeURIComponent(location.pathname)}`; });
+});

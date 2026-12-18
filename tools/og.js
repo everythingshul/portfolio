@@ -8,6 +8,7 @@ const root = path.resolve(__dirname, '..');
 const url = (p) => 'file://' + path.join(root, p);
 
 const projects = [
+  { id: 'airchat', name: 'AirChat', kind: 'Offline chat app', shown: 'Android app', img: 'assets/video/airchat-poster.jpg', pos: 'center' },
   { id: 'getabusny', name: 'Get A Bus NY', kind: 'Charter bus booking platform', shown: 'getabusny.com', img: 'assets/video/getabusny-poster.jpg', pos: 'center' },
   { id: 'everythingshul', name: 'Everything Shul', kind: 'Customer and billing platform', shown: 'everythingshul.com', img: 'assets/video/everythingshul-poster.jpg', pos: 'center' },
   { id: 'drm', name: 'DRM', kind: 'Donor management', shown: 'drm.everythingshul.com', img: 'assets/video/drm-poster.jpg', pos: 'center' },

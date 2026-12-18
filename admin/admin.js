@@ -41,20 +41,21 @@
   }
 
   /* ------------------------------------------------------------------ tabs */
-  const PAGE_HASH = /^#(teach|analytics|customers|billing|customer=|invoice=)/;
+  const PAGE_HASH = /^#(teach|analytics|customers|billing|apps|customer=|invoice=)/;
   // quiet = just switch the visible tab; the caller fills it in (used by the Customers and Billing screens themselves)
   function setTab(name, quiet) {
     tab = name;
     document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
     $('layout').hidden = name !== 'chats';
     $('teach').hidden = name !== 'teach';
-    ['analytics', 'customers', 'billing'].forEach((k) => { $(k).hidden = name !== k; });
+    ['analytics', 'customers', 'billing', 'apps'].forEach((k) => { $(k).hidden = name !== k; });
     if (window.ESAnalytics && name !== 'analytics') window.ESAnalytics.hide();
     if (quiet) return;
     if (name === 'teach') { history.replaceState(null, '', '#teach'); loadTeach(); }
     else if (name === 'analytics') { history.replaceState(null, '', '#analytics'); window.ESAnalytics.show(api, API, () => token); }
     else if (name === 'customers') { history.replaceState(null, '', '#customers'); window.ESCRM.show(api); }
     else if (name === 'billing') { history.replaceState(null, '', '#billing'); window.ESBilling.show(api); }
+    else if (name === 'apps') { history.replaceState(null, '', '#apps'); window.ESApps.show(api); }
     else if (PAGE_HASH.test(location.hash)) history.replaceState(null, '', location.pathname);
   }
   api.base = API; api.token = () => token;
@@ -227,6 +228,7 @@
       else if (h === 'analytics') setTab('analytics');
       else if (h === 'customers' || h.startsWith('customer=')) setTab('customers');
       else if (h === 'billing') setTab('billing');
+      else if (h === 'apps') setTab('apps');
       else if (h.startsWith('invoice=')) { setTab('billing', true); window.ESBilling.setApi(api); window.ESBilling.openInvoice(h.slice(8)); }
       else if (h && !$('app').hidden) openConv(h);
     });

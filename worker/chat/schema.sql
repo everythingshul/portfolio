@@ -35,3 +35,18 @@ CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
 CREATE INDEX IF NOT EXISTS idx_events_type ON events(type, ts);
 CREATE INDEX IF NOT EXISTS idx_events_sid ON events(sid, ts);
 CREATE INDEX IF NOT EXISTS idx_events_proj ON events(proj, type);
+
+-- Clicks on the app download button (the Worker counts them at GET /dl/<app>). Robots are kept but flagged, and are not counted in the dashboard.
+CREATE TABLE IF NOT EXISTS downloads (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  app TEXT NOT NULL,
+  country TEXT, region TEXT, city TEXT,
+  device TEXT, os TEXT, browser TEXT, lang TEXT,
+  ref TEXT,                       -- the page that linked to the button
+  page TEXT,
+  bot INTEGER NOT NULL DEFAULT 0,
+  served INTEGER NOT NULL DEFAULT 1   -- 0 when the app file could not be found
+);
+CREATE INDEX IF NOT EXISTS idx_downloads_ts ON downloads(ts);
+CREATE INDEX IF NOT EXISTS idx_downloads_app ON downloads(app, bot);

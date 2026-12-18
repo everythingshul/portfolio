@@ -205,7 +205,13 @@
       const asked = c.sends || 0;
       const sat = (c.ups || 0) + (c.downs || 0) ? Math.round(((c.ups || 0) / ((c.ups || 0) + (c.downs || 0))) * 100) : null;
       const missRate = asked ? Math.round(((c.misses || 0) / asked) * 100) : 0;
-      return card('From visit to message', funnel([
+      const dl = d.downloads;
+      const where = (r) => [r.city, r.region, r.country].filter(Boolean).join(', ') || '—';
+      const dlCard = !dl ? '' : card('App downloads', `<div class="kpis one">${kpi('Downloads in this period', fmt(dl.range))}${kpi('All time', fmt(dl.total))}${dl.missing ? kpi('Clicks with no file', fmt(dl.missing), '', 'The app file was not on the site when they pressed the button') : ''}</div>`
+        + (dl.byApp.length ? table(['App', 'Downloads', 'Last one'], dl.byApp.map((r) => [esc(dl.names[r.app] || r.app), fmt(r.n), ago(r.last) + ' ago'])) : '<div class="aempty">No downloads in this period.</div>')
+        + (dl.recent.length ? `<h4 class="anote" style="margin:16px 0 6px">Latest downloads</h4>${table(['When', 'App', 'Where', 'Device', 'Came from'], dl.recent.map((r) => [esc(new Date(r.ts).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })), esc(dl.names[r.app] || r.app), esc(where(r)), esc([r.device, r.os, r.browser].filter(Boolean).join(', ')), esc(r.page || '—') + (r.served ? '' : ' (no file)')]))}` : ''),
+        'wide', 'Every click on an app download button is counted, and you are emailed the details each time. Clicks from robots are left out.');
+      return dlCard + card('From visit to message', funnel([
         { label: 'Visited the home page', n: f.home || 0 }, { label: 'Looked at a project', n: f.proj || 0 }, { label: 'Clicked a call-to-action', n: f.cta || 0 },
         { label: 'Opened the contact page', n: f.contact || 0 }, { label: 'Started the form', n: f.fstart || 0 }, { label: 'Sent a message', n: f.fok || 0 },
       ]), 'wide', 'Each step counts visits that did it, in any order, so a step can be higher than the one before it.') +

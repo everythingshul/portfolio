@@ -10,6 +10,12 @@ import html, os
 SITE = 'https://everythingshul.com'
 
 PROJECTS = [
+    dict(id='airchat', name='AirChat', full='AirChat — Offline Chat for Flights', kind='Offline chat app', new=True,
+         url=SITE + '/#airchat', shown='Android app',
+         desc='A chat app for people on a plane: no Wi-Fi and no mobile data needed. Phones find each other nearby over Bluetooth, so passengers can chat, share pictures, send voice notes, start groups and share files, all in airplane mode.',
+         features=['Works in airplane mode, no internet needed', 'Find the person next to you and pair with a code', 'Pictures, voice notes and files up to 5 MB', 'Groups, replies and typing indicators'],
+         download=dict(label='Download the app', file='assets/downloads/AirChat.apk'),
+         video=dict(preview='assets/video/airchat-preview.mp4', poster='assets/video/airchat-poster.jpg', tour='assets/video/airchat-tour.mp4')),
     dict(id='getabusny', name='Get A Bus NY', full='Get A Bus NY — Charter Bus Booking', kind='Charter bus booking platform', new=True,
          url='https://getabusny.com', shown='getabusny.com',
          desc='A charter bus booking platform: visitors browse the fleet and trip types and request a quote with every stop on the route, then the customer signs and pays online while the office runs quotes, invoices, texts and emails from one back office.',
@@ -108,8 +114,19 @@ NAV = '''<div class="progress" aria-hidden="true"></div>
 </div>
 '''
 
+def ext(p):
+    """Link attributes for a project: apps without a website stay on this page."""
+    return f'href="index.html#{p["id"]}"' if 'download' in p else f'href="{p["url"]}" target="_blank" rel="noopener"'
+
+def primary_button(p):
+    # The download link is counted by the Worker (js/main.js points it at GET /dl/<id> once chat-config.js is loaded); the plain file path works without scripts.
+    if 'download' in p:
+        d = p['download']
+        return f'<a href="{d["file"]}" data-download="{p["id"]}" class="btn">{e(d["label"])} <span class="arr">↓</span></a>'
+    return f'<a href="{p["url"]}" target="_blank" rel="noopener" class="btn">Visit site <span class="arr">↗</span></a>'
+
 def footer():
-    links = '\n'.join(f'          <li><a href="{p["url"]}" target="_blank" rel="noopener">{e(p["name"])}</a></li>' for p in PROJECTS)
+    links = '\n'.join(f'          <li><a {ext(p)}>{e(p["name"])}</a></li>' for p in PROJECTS)
     return f'''<footer class="site-footer">
   <div class="container">
     <div class="footer-grid">
@@ -175,7 +192,7 @@ def project_html(i, p):
 {feats}
           </ul>
           <div class="actions">
-            <a href="{p['url']}" target="_blank" rel="noopener" class="btn">Visit site <span class="arr">↗</span></a>
+            {primary_button(p)}
             <button type="button" class="btn-line share-btn" data-id="{p['id']}" data-title="{e(share_title)}" data-text="{e(p['full'])}, built by Everything Shul: {e(p['kind'].lower())}.">{SHARE_SVG}<span>Share</span></button>
           </div>
         </div>
@@ -278,7 +295,7 @@ def index_html():
 '''
 
 def contact_html():
-    links = '\n'.join(f'          <li><a href="{p["url"]}" target="_blank" rel="noopener">{e(p["name"])} ↗</a></li>' for p in PROJECTS)
+    links = '\n'.join(f'          <li><a {ext(p)}>{e(p["name"])}{"" if "download" in p else " ↗"}</a></li>' for p in PROJECTS)
     opts = '\n'.join(f'              <option value="{e(v)}">{e(v)}</option>' for v in [
         'Donor management (DRM)', 'Gift card / assistance platform', 'Organization classifieds',
         'Event ticketing', 'Fundraising wall', 'Something new'])
@@ -399,6 +416,8 @@ def privacy_html():
       <li>Names, email addresses and what you type in the chat or the contact form are never part of the statistics.</li>
       <li>If your browser sends Do Not Track or Global Privacy Control, we count nothing at all.</li>
     </ul>
+    <h2>App downloads</h2>
+    <p>When you press a download button for one of our apps, the click goes through our server so it can be counted. We count it, and we email ourselves the time, your general area (country and city), the kind of device and browser, your language and the page you were on. Your IP address is not kept or emailed. This count is separate from the statistics above, so it still works if your browser sends Do Not Track.</p>
     <h2>How long we keep it</h2>
     <p>Statistics are deleted automatically after 13 months.</p>
     <h2>If you are our customer</h2>
