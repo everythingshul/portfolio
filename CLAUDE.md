@@ -237,7 +237,7 @@ and footer.
    of every dollar that comes in**; ticking "given" records a charity expense (category Maaser, `maaser_of` points back); unticking or
    deleting that expense reverses it. Range chips: today, yesterday, 7/30 days, this/last month, this year, all time, custom; Excel export
    (`/admin/b/export?kind=ledger`). Payments -> "Take a payment" makes a one-line invoice (pay by emailed card link, or already received
-   in person) so receipts, refunds, the pay page and the ledger all work; there is no card-on-file or text option here (this site has neither).
+   in person) so receipts, refunds, the pay page and the ledger all work; card entry and cards on file are in item 9.
    **Several businesses, one ledger (Everything Shul only, not in the Get A Bus NY copy):** table `ledger_businesses`, `ledger.business_id`.
    The home business (named from the business name setting) is made automatically and always receives invoice payments; more are added
    with Ledger -> Manage businesses (name, color, rename, delete only when empty). Chips above the ledger filter per business or All
