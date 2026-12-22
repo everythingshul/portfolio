@@ -310,11 +310,10 @@
       cur = { ...d.invoice, lines: d.lines, discount_value: d.invoice.discount_type === 'pct' ? d.invoice.discount_value : d.invoice.discount_value / 100 };
     }
     const q = cur.kind === 'quote';
-    const custOpt = (id) => `<option value="">Choose a customer…</option>${customers.map((c) => `<option value="${esc(c.id)}"${c.id === id ? ' selected' : ''}>${esc(c.org ? c.org + (c.name && c.name !== c.org ? ' — ' + c.name : '') : c.name)}</option>`).join('')}<option value="__new">+ New customer…</option>`;
     el.innerHTML = `<div class="pagehead"><button class="small-btn" id="cancel">← Cancel</button><div class="titleblock"><h2>${existing ? 'Edit' : 'New'} ${q ? 'quote' : 'invoice'}${existing ? ' ' + esc(existing.number) : ''}</h2></div></div>
       <form id="ie" class="editor">
         <section class="acard"><div class="grid3">
-          <label class="f"><span>Customer</span><select name="customer_id" id="ie-cust">${custOpt(cur.customer_id)}</select></label>
+          <div class="f cpick"><span>Customer</span><input type="hidden" name="customer_id" id="ie-cust" value="${esc(cur.customer_id || '')}"><button type="button" class="cpick-btn" id="cp-btn"></button><div class="cpick-pop" id="cp-pop" hidden><input type="search" id="cp-q" placeholder="Search name, organization, email, phone…" autocomplete="off"><div id="cp-list"></div></div></div>
           <label class="f"><span>${q ? 'Quote' : 'Invoice'} date</span><input type="date" name="issue_date" id="ie-issue" value="${esc(cur.issue_date)}"></label>
           <label class="f"><span>${q ? 'Valid until' : 'Due date'}</span><input type="date" name="due_date" id="ie-due" value="${esc(cur.due_date)}"></label></div>
           ${q ? '' : '<div class="chips quickdue"><span class="subtle">Due in</span>' + [0, 7, 15, 30, 45, 60].map((n) => `<button type="button" class="chip" data-net="${n}">${n === 0 ? 'On receipt' : n + ' days'}</button>`).join('') + '</div>'}</section>
@@ -346,10 +345,29 @@
       $('ie-tax').value = c.tax_exempt ? 0 : (Number(s.tax_rate) || 0); totals();
     };
     $('ie-due').addEventListener('input', () => { $('ie-due').dataset.touched = '1'; });
-    $('ie-cust').addEventListener('change', (e) => {
-      if (e.target.value === '__new') { e.target.value = ''; window.ESCRM.form(null, async (newId) => { const r = await api('/admin/b/customers'); customers.splice(0, customers.length, ...r.customers); $('ie-cust').innerHTML = custOpt(newId); applyCustomer(newId); }); return; }
-      applyCustomer(e.target.value);
+    // searchable customer picker: email under each name, click the arrow to expand all details before choosing
+    const cpName = (c) => c.org ? c.org + (c.name && c.name !== c.org ? ' — ' + c.name : '') : c.name;
+    const cpOpen = new Set();
+    const cpDetails = (c) => { const a = [c.addr1, c.addr2, [c.city, c.state, c.zip].filter(Boolean).join(', '), c.country].filter(Boolean); const rows = [['Name', c.name], ['Organization', c.org], ['Email', c.email], ['Phone', c.phone], ['Address', a.join(', ')], ['Notes', c.notes]].filter((r) => r[1]); return rows.map((r) => `<div class="cp-row"><span>${esc(r[0])}</span><b>${esc(r[1])}</b></div>`).join('') || '<div class="cp-row"><span>No more details saved.</span></div>'; };
+    const cpLabel = () => { const c = customerById($('ie-cust').value); $('cp-btn').innerHTML = c ? `<b>${esc(cpName(c))}</b>${c.email ? `<small>${esc(c.email)}</small>` : ''}` : '<span class="muted">Choose a customer…</span>'; };
+    const cpDraw = () => {
+      const q = $('cp-q').value.trim().toLowerCase();
+      const hit = customers.filter((c) => !q || [c.name, c.org, c.email, c.phone, c.addr1, c.city].filter(Boolean).join(' ').toLowerCase().includes(q));
+      $('cp-list').innerHTML = `<div class="cp-item cp-new" data-id="__new">+ New customer…</div>` + (hit.map((c) => `<div class="cp-item" data-id="${esc(c.id)}"><div class="cp-main"><div class="cp-t"><b>${esc(cpName(c))}</b><small>${esc(c.email || 'No email saved')}</small></div><button type="button" class="cp-x" data-x="${esc(c.id)}" aria-label="Show all details" aria-expanded="${cpOpen.has(c.id)}">${cpOpen.has(c.id) ? '▴' : '▾'}</button></div>${cpOpen.has(c.id) ? `<div class="cp-det">${cpDetails(c)}</div>` : ''}</div>`).join('') || '<div class="cp-none">No customers match.</div>');
+    };
+    const cpShow = (on) => { $('cp-pop').hidden = !on; if (on) { $('cp-q').value = ''; cpDraw(); $('cp-q').focus(); } };
+    $('cp-btn').addEventListener('click', () => cpShow($('cp-pop').hidden));
+    $('cp-q').addEventListener('input', cpDraw);
+    $('cp-q').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); cpShow(false); } if (e.key === 'Enter') { e.preventDefault(); const f = $('cp-list').querySelector('.cp-item:not(.cp-new)'); if (f) f.click(); } });
+    $('cp-list').addEventListener('click', (e) => {
+      const x = e.target.closest('.cp-x');
+      if (x) { e.stopPropagation(); const id = x.dataset.x; cpOpen.has(id) ? cpOpen.delete(id) : cpOpen.add(id); cpDraw(); return; }
+      const it = e.target.closest('.cp-item'); if (!it) return;
+      if (it.dataset.id === '__new') { cpShow(false); window.ESCRM.form(null, async (newId) => { const r = await api('/admin/b/customers'); customers.splice(0, customers.length, ...r.customers); $('ie-cust').value = newId; cpLabel(); applyCustomer(newId); }); return; }
+      $('ie-cust').value = it.dataset.id; cpLabel(); cpShow(false); applyCustomer(it.dataset.id);
     });
+    document.addEventListener('click', (e) => { if (!$('cp-pop')) return; if (!e.target.closest('.cpick')) $('cp-pop').hidden = true; });
+    cpLabel();
     if (!existing) { if (cur.customer_id) applyCustomer(cur.customer_id); else setDue(q ? Number(s.quote_days) : Number(s.terms_days)); }
     $('cancel').addEventListener('click', () => { if (existing) openInvoice(existing.id); else if (init.customer_id) goCust(init.customer_id); else { chrome(); draw(); } });
     let mode = 'save';
