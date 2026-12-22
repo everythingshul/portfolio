@@ -1,0 +1,33 @@
+CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS accounts (
+  id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL,
+  name TEXT NOT NULL, org TEXT NOT NULL, phone TEXT, status TEXT NOT NULL DEFAULT 'active', verified INTEGER NOT NULL DEFAULT 0,
+  stripe_customer TEXT, default_pm TEXT,
+  monthly_credits INTEGER NOT NULL DEFAULT 0, purchased_credits INTEGER NOT NULL DEFAULT 0,
+  payg INTEGER NOT NULL DEFAULT 0, owed_cents INTEGER NOT NULL DEFAULT 0, owed_since INTEGER, payg_retry INTEGER NOT NULL DEFAULT 0,
+  plan_id TEXT, plan_name TEXT, sub_price INTEGER, sub_credits INTEGER, sub_status TEXT, period_end INTEGER, sub_fails INTEGER NOT NULL DEFAULT 0, sub_retry INTEGER NOT NULL DEFAULT 0,
+  terms_version TEXT, terms_at INTEGER, terms_ip TEXT, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, account_id TEXT NOT NULL, kind TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS attempts (k TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS attempts_k ON attempts (k, at);
+CREATE TABLE IF NOT EXISTS plans (id TEXT PRIMARY KEY, type TEXT NOT NULL, name TEXT NOT NULL, price_cents INTEGER NOT NULL, credits INTEGER NOT NULL, blurb TEXT, active INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS payments (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, kind TEXT NOT NULL, amount_cents INTEGER NOT NULL, credits INTEGER NOT NULL DEFAULT 0, plan_id TEXT, plan_name TEXT,
+  description TEXT, status TEXT NOT NULL DEFAULT 'pending', stripe_pi TEXT, params TEXT, error TEXT, created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS payments_a ON payments (account_id, created);
+CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, account_id TEXT NOT NULL, delta INTEGER NOT NULL, reason TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS ledger_a ON ledger (account_id, at);
+CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, name TEXT NOT NULL, keyword TEXT UNIQUE, welcome TEXT, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS contacts (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, phone TEXT NOT NULL, first TEXT, last TEXT, source TEXT, created INTEGER NOT NULL, UNIQUE (account_id, phone));
+CREATE TABLE IF NOT EXISTS members (group_id TEXT NOT NULL, contact_id TEXT NOT NULL, PRIMARY KEY (group_id, contact_id));
+CREATE INDEX IF NOT EXISTS members_c ON members (contact_id);
+CREATE TABLE IF NOT EXISTS optouts (phone TEXT PRIMARY KEY, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS group_blocks (group_id TEXT NOT NULL, phone TEXT NOT NULL, PRIMARY KEY (group_id, phone));
+CREATE TABLE IF NOT EXISTS broadcasts (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, body TEXT NOT NULL, image_url TEXT, targets TEXT NOT NULL, send_at INTEGER NOT NULL,
+  status TEXT NOT NULL, recipients INTEGER NOT NULL DEFAULT 0, credits_each INTEGER NOT NULL DEFAULT 0, from_monthly INTEGER NOT NULL DEFAULT 0, from_purchased INTEGER NOT NULL DEFAULT 0,
+  from_payg INTEGER NOT NULL DEFAULT 0, payg_cents INTEGER NOT NULL DEFAULT 0, period_end INTEGER, sent INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, error TEXT, created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS broadcasts_a ON broadcasts (account_id, created);
+CREATE INDEX IF NOT EXISTS broadcasts_s ON broadcasts (status, send_at);
+CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, broadcast_id TEXT, account_id TEXT, phone TEXT NOT NULL, body TEXT, image_url TEXT, status TEXT NOT NULL DEFAULT 'queued', claimed INTEGER, tries INTEGER NOT NULL DEFAULT 0, error TEXT);
+CREATE INDEX IF NOT EXISTS messages_s ON messages (status, id);
+CREATE INDEX IF NOT EXISTS messages_b ON messages (broadcast_id, status);
+CREATE TABLE IF NOT EXISTS inbound (id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT UNIQUE, from_phone TEXT, to_phone TEXT, body TEXT, media_url TEXT, action TEXT, at INTEGER NOT NULL);

@@ -1,0 +1,29 @@
+name = "everythingshul-sms"
+main = "index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://everythingshul.com,https://www.everythingshul.com"
+SITE_URL = "https://everythingshul.com"
+ADMIN_EMAIL = "everythingshul@gmail.com"
+SENDER_EMAIL = "support@mail.everythingshul.com"
+SENDER_NAME = "Everything Shul"
+# SimpleSender API. The sending number is typed in /sms/admin/ -> Pricing -> Settings.
+SMS_API_BASE = "https://simplesenderapi.com"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "everythingshul-sms"
+database_id = "REPLACE_BY_DEPLOY"
+
+# One Durable Object runs the send queue, scheduled texts and renewals (SQLite class = allowed on the free plan, no cron needed).
+[[durable_objects.bindings]]
+name = "SENDER"
+class_name = "Sender"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Sender"]
+
+# Secrets, typed into Cloudflare by the owner (never committed):
+#   SMS_API_KEY, SMS_WEBHOOK_SECRET, ADMIN_TOKEN, BREVO_API_KEY, STRIPE_SECRET_KEY

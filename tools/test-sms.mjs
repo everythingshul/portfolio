@@ -1,0 +1,119 @@
+// node tools/test-sms.mjs
+import assert from 'node:assert/strict';
+import { createHash, createHmac } from 'node:crypto';
+import { make } from './sms-fake.mjs';
+
+const t = make();
+const { world, db } = t;
+const pw = createHash('sha256').update('x').digest('hex');
+async function api(path, body, token, status = 200, headers = {}) {
+  const res = await t.fetchWorker(new Request('http://w' + path, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...headers }, body: body ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined }));
+  const d = await res.json();
+  assert.equal(res.status, status, `${path}: ${res.status} ${JSON.stringify(d)}`);
+  return d;
+}
+let sid = 0;
+const incoming = async (from, text) => { const raw = JSON.stringify({ messageSid: 's' + ++sid, from, to: '+18005550199', body: text }); await api('/hook/sms', raw, '', 200, { 'X-SimpleSender-Signature': createHmac('sha256', 'hook').update(raw).digest('hex') }); await t.drain(); };
+const one = (sql) => db.prepare(sql).get();
+
+// sign up, verify
+const signup = (email, org) => api('/auth/signup', { name: 'A', org, email, phone: '8455550100', password: pw, accept: true });
+const { token } = await signup('a@example.com', 'Shul A');
+const other = (await signup('b@example.com', 'Shul B')).token;
+await api('/auth/verify', { token: decodeURIComponent(world.emails[0].htmlContent.match(/#verify=([^"]+)/)[1]) });
+await api('/auth/login', { email: 'a@example.com', password: pw });
+await api('/auth/login', { email: 'a@example.com', password: pw.replace(/.$/, '0') }, '', 401);
+
+// admin pricing
+const A = 'admin-pass';
+await api('/admin/settings', { sms_number: '(800) 555-0199', stripe_pk: 'pk_test_abc', payg_rate_cents: 3, payg_threshold_cents: 100 }, A);
+await api('/admin/plans', { type: 'onetime', name: 'Starter', price_cents: 1000, credits: 100, active: true }, A);
+await api('/admin/plans', { type: 'monthly', name: 'Basic', price_cents: 2000, credits: 500, active: true }, A);
+await api('/admin/overview', null, 'nope', 401);
+const { plans } = await api('/public');
+const [monthly, onetime] = ['monthly', 'onetime'].map((x) => plans.find((p) => p.type === x));
+
+// shortcode unique system-wide
+await api('/groups/save', { name: 'News', keyword: 'shula' }, token);
+await api('/groups/save', { name: 'Copy', keyword: 'SHULA' }, other, 409);
+await api('/groups/save', { name: 'Bad', keyword: 'STOP' }, other, 400);
+const gid = (await api('/groups', null, token)).groups[0].id;
+await api('/groups/save', { id: gid, name: 'Stolen' }, other, 404);
+
+// contacts, join by text
+await api('/contacts/add', { consent: true, group_id: gid, contacts: [{ phone: '(845) 555-0101', first: 'Moshe' }, { phone: '845-555-0102' }, { phone: '845-555-0102' }, { phone: '12' }] }, token);
+await incoming('+18455550103', 'ShulA');
+assert.equal((await api('/groups', null, token)).groups[0].members, 3);
+assert.match(world.texts.at(-1).message, /Shul A: You joined News/);
+await api('/hook/sms', '{}', '', 401, { 'X-SimpleSender-Signature': 'bad' });
+
+// no credits, then buy a package
+await api('/broadcasts/create', { groups: [gid], body: 'Hi' }, token, 402);
+await api('/buy', { plan_id: onetime.id, accept: true }, token, 402);   // no card
+await api('/cards/setup', {}, token);
+world.cards = [{ id: 'pm_1', card: { brand: 'visa', last4: '4242', exp_month: 1, exp_year: 2030 } }];
+assert.equal((await api('/buy', { plan_id: onetime.id, accept: true }, token)).paid, true);
+assert.equal((await api('/me', null, token)).account.purchased, 100);
+
+// send, one failure is returned
+world.texts.length = 0; world.smsFail.add('8455550102');
+await api('/broadcasts/create', { groups: [gid], body: 'Mincha 6:15' }, token);
+await t.drain();
+assert.equal(world.texts.length, 2);
+assert.equal(world.texts[0].message, 'Shul A: Mincha 6:15');
+assert.equal((await api('/me', null, token)).account.purchased, 98);
+assert.equal((await api('/broadcasts', null, token)).broadcasts[0].sent, 2);
+world.smsFail.clear();
+
+// STOP one group, STOP all
+await incoming('+18455550101', 'stop shula');
+await incoming('+18455550102', 'STOP');
+assert.equal((await api('/compose', { groups: [gid], body: 'x' }, token)).recipients, 1);
+assert.equal((await api('/admin/inbound', null, A)).inbound.length, 3);
+assert.ok(!JSON.stringify(await api('/contacts', null, token)).includes('stop shula'), 'incoming text must not reach customers');
+
+// scheduled, canceled; scheduled, sent when due
+world.texts.length = 0;
+const later = await api('/broadcasts/create', { groups: [gid], body: 'Later', send_at: Date.now() + 36e5 }, token);
+await t.drain(); assert.equal(world.texts.length, 0);
+await api('/broadcasts/cancel', { id: later.id }, other, 400);
+await api('/broadcasts/cancel', { id: later.id }, token);
+const due = await api('/broadcasts/create', { groups: [gid], body: 'Due', send_at: Date.now() + 36e5 }, token);
+db.prepare('UPDATE broadcasts SET send_at = ? WHERE id = ?').run(Date.now() - 1, due.id);
+await t.drain(); assert.equal(world.texts.length, 1);
+
+// subscription: buy, spend monthly first, renew, decline, cancel
+await api('/buy', { plan_id: monthly.id, accept: true }, token);
+let me = (await api('/me', null, token)).account;
+assert.equal(me.monthly, 500); assert.equal(me.sub_status, 'active');
+await api('/cards/remove', { id: 'pm_1' }, token, 400);   // needed for the plan
+const renew = async () => { db.prepare('UPDATE accounts SET period_end = ?, sub_retry = 0 WHERE email = ?').run(Date.now() - 1000, 'a@example.com'); t.store.set('billingDue', 0); await t.drain(); return (await api('/me', null, token)).account; };
+db.prepare('UPDATE accounts SET monthly_credits = 7 WHERE email = ?').run('a@example.com');
+me = await renew(); assert.equal(me.monthly, 500); assert.ok(me.period_end > Date.now() + 25 * 864e5);
+world.decline = true; me = await renew(); assert.equal(me.monthly, 0); assert.equal(me.sub_status, 'past_due'); world.decline = false;
+me = await renew(); assert.equal(me.sub_status, 'active'); assert.equal(me.monthly, 500);
+await api('/plan/cancel', {}, token);
+const before = world.charges.length;
+me = await renew(); assert.equal(me.sub_status, null); assert.equal(me.monthly, 0); assert.equal(world.charges.length, before);
+
+// pay as you go: accrues under the threshold, charges over it, nothing sent if the card fails
+db.prepare('UPDATE accounts SET purchased_credits = 0 WHERE email = ?').run('a@example.com');
+await api('/payg', { on: true, accept: true }, token);
+world.texts.length = 0;
+await api('/broadcasts/create', { groups: [gid], body: 'payg' }, token); await t.drain();
+assert.equal((await api('/me', null, token)).account.owed, 3);
+await api('/admin/settings', { payg_threshold_cents: 50, payg_rate_cents: 60 }, A);
+world.decline = true; world.texts.length = 0;
+await api('/broadcasts/create', { groups: [gid], body: 'declined' }, token); await t.drain();
+assert.equal(world.texts.length, 0); assert.equal(one("SELECT status FROM broadcasts ORDER BY created DESC LIMIT 1").status, 'failed');
+world.decline = false;
+await api('/broadcasts/create', { groups: [gid], body: 'paid' }, token); await t.drain();
+assert.equal(world.texts.length, 1); assert.equal(world.charges.at(-1).amount, 63);
+assert.equal((await api('/me', null, token)).account.owed, 0);
+
+// suspension, admin credits
+const acct = (await api('/admin/accounts', null, A)).accounts.find((a) => a.email === 'a@example.com');
+await api('/admin/account', { id: acct.id, add_credits: 10 }, A);
+await api('/admin/account', { id: acct.id, status: 'suspended' }, A);
+await api('/broadcasts/create', { groups: [gid], body: 'no' }, token, 403);
+console.log('All texting tests passed.');

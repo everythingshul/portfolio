@@ -1,0 +1,69 @@
+export const fail = (message, status = 400) => Object.assign(new Error(message), { status });
+export const id = () => { const b = crypto.getRandomValues(new Uint8Array(18)); return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_'); };
+export const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, max);
+export const oneLine = (v, max) => clean(v, max).replace(/[\r\n]+/g, ' ');
+export const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const money = (c) => '$' + (c / 100).toFixed(2);
+export const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+export const sha = async (s) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+export const safeEqual = (a, b) => { if (!a || !b || a.length !== b.length) return false; let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; };
+
+export const all = async (env, sql, ...a) => (await env.DB.prepare(sql).bind(...a).all()).results || [];
+export const first = (env, sql, ...a) => env.DB.prepare(sql).bind(...a).first();
+export const run = (env, sql, ...a) => env.DB.prepare(sql).bind(...a).run();
+export const stmt = (env, sql, ...a) => env.DB.prepare(sql).bind(...a);
+
+// US and Canada numbers only (keeps premium international numbers from being billed to us). Returns 10 digits or ''.
+export const phone10 = (v) => {
+  let d = String(v ?? '').replace(/\D/g, '');
+  if (d.length === 11 && d[0] === '1') d = d.slice(1);
+  return /^[2-9]\d{2}[2-9]\d{6}$/.test(d) ? d : '';
+};
+
+export const DEFAULTS = {
+  payg_enabled: '1', payg_rate_cents: '3',   // price of one credit on pay-as-you-go, in cents
+  payg_threshold_cents: '1000',              // the card is charged whenever this much is owed
+  payg_max_days: '30',                       // ...or when the oldest unpaid usage is this old
+  mms_credits: '3', free_credits: '0', stripe_pk: '',
+  sms_number: '',                            // the one number everything is sent from (10 digits)
+};
+export async function settings(env) {
+  const out = { ...DEFAULTS };
+  for (const r of await all(env, 'SELECT k, v FROM settings')) out[r.k] = r.v;
+  return out;
+}
+
+// How carriers count a text: 160 characters per part, or 70 once there is anything outside the basic alphabet (Hebrew, emoji).
+const GSM = '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà';
+const GSM2 = '^{}\\[~]|€';
+export function segments(text) {
+  let n = 0;
+  for (const c of text) {
+    if (GSM.includes(c)) n += 1; else if (GSM2.includes(c)) n += 2;
+    else return text.length <= 70 ? 1 : Math.ceil(text.length / 67);
+  }
+  return n <= 160 ? 1 : Math.ceil(n / 153);
+}
+// Every text starts with the organization's name: one number is shared, so people must see who it is from.
+export const fullText = (org, body) => `${org}: ${body}`;
+export const creditsFor = (s, text, image) => (image ? Number(s.mms_credits) : segments(text));
+
+export async function limit(env, key, max, windowMs) {
+  const since = Date.now() - windowMs;
+  const r = await first(env, 'SELECT COUNT(*) c FROM attempts WHERE k = ? AND at > ?', key, since);
+  if (r.c >= max) throw fail('Too many tries. Please wait a while and try again.', 429);
+  await run(env, 'INSERT INTO attempts (k, at) VALUES (?, ?)', key, Date.now());
+}
+
+export async function email(env, to, subject, lines, button) {
+  if (!env.BREVO_API_KEY) return false;
+  const html = `<div style="background:#0a0f1a;padding:32px 16px;font-family:'Segoe UI',Tahoma,sans-serif"><div style="max-width:520px;margin:0 auto;background:#0d1526;border-radius:12px;padding:32px;color:#e8eef7">
+<img src="${env.SITE_URL}/assets/logo-light.png" alt="Everything Shul" style="height:44px;margin-bottom:20px"><h1 style="font-family:Georgia,serif;font-size:22px;margin:0 0 14px">${esc(subject)}</h1>
+${lines.map((l) => `<p style="line-height:1.6;margin:0 0 12px">${esc(l)}</p>`).join('')}
+${button ? `<p style="margin:22px 0 0"><a href="${esc(button.url)}" style="background:#25a9ea;color:#06101c;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:600">${esc(button.label)}</a></p>` : ''}</div></div>`;
+  try {
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', { method: 'POST', headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sender: { name: env.SENDER_NAME, email: env.SENDER_EMAIL }, replyTo: { email: env.ADMIN_EMAIL }, to: [{ email: to }], subject, htmlContent: html }) });
+    return res.ok;
+  } catch { return false; }
+}
