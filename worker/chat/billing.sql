@@ -3,6 +3,7 @@
 
 CREATE TABLE IF NOT EXISTS customers (
   id TEXT PRIMARY KEY,
+  stripe_customer_id TEXT NOT NULL DEFAULT '',   -- the matching Stripe customer, made the first time a card is saved
   name TEXT NOT NULL,
   org TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL DEFAULT '',

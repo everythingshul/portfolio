@@ -240,6 +240,15 @@
   .ax table.lines .qty { width: 70px; text-align: right; } .ax table.lines .price { width: 110px; text-align: right; } .ax table.lines .amt { padding-top: 11px; white-space: nowrap; color: var(--ink); font-variant-numeric: tabular-nums; }
   .ax table.lines td.n { text-align: right; }
   .ax .editor .acard { margin-bottom: 14px; } .ax .inline { display: flex; gap: 6px; } .ax .inline input { flex: 1; } .ax .inline select { width: 64px; }
+  .ax .cpick { position: relative; } .ax .cpick-btn { width: 100%; text-align: left; background: var(--field, #0d1526); color: inherit; border: 1px solid var(--line, #26334f); border-radius: 8px; padding: 8px 10px; cursor: pointer; display: flex; flex-direction: column; gap: 1px; min-height: 40px; justify-content: center; font: inherit; }
+  .ax .cpick-btn small, .ax .cp-t small { color: #8b97b3; font-size: 0.78rem; } .ax .cpick-btn .muted { color: #8b97b3; }
+  .ax .cpick-pop { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); background: #0d1526; border: 1px solid #2c3b5e; border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.45); padding: 8px; max-height: 420px; display: flex; flex-direction: column; gap: 6px; }
+  .ax .cpick-pop[hidden] { display: none; } .ax .cpick-pop input { width: 100%; box-sizing: border-box; } #cp-list { overflow: auto; }
+  .ax .cp-item { padding: 8px; border-radius: 8px; cursor: pointer; } .ax .cp-item:hover { background: rgba(37,169,234,.12); } .ax .cp-new { color: #25a9ea; font-weight: 600; }
+  .ax .cp-main { display: flex; align-items: center; gap: 8px; } .ax .cp-t { flex: 1; display: flex; flex-direction: column; min-width: 0; } .ax .cp-t b, .ax .cp-t small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ax .cp-x { background: none; border: 1px solid #2c3b5e; color: inherit; border-radius: 6px; width: 30px; height: 30px; cursor: pointer; }
+  .ax .cp-det { margin: 6px 0 2px; padding: 8px 10px; background: rgba(255,255,255,.04); border-radius: 8px; display: grid; gap: 4px; font-size: 0.85rem; } .ax .cp-row { display: flex; gap: 10px; } .ax .cp-row span { color: #8b97b3; width: 90px; flex: none; } .ax .cp-row b { font-weight: 500; word-break: break-word; } .ax .cp-none { padding: 10px; color: #8b97b3; }
+  .ax .cc-el { min-height: 60px; padding: 4px 0 8px; }
   .ax .quickdue { align-items: center; margin-top: 2px; } .ax .quickdue .chip { padding: 4px 10px; font-size: 0.78rem; }
   .ax .sticky { position: sticky; bottom: 0; padding: 12px 0; background: linear-gradient(transparent, var(--paper) 30%); z-index: 3; }
   .ax .totalsbox .line { font-variant-numeric: tabular-nums; }
@@ -345,6 +354,7 @@
 <script src="crm.js"></script>
 <script src="billing.js"></script>
 <script src="ledger.js"></script>
+<script src="cards.js"></script>
 <script src="apps.js"></script>
 <script src="admin.js"></script>
 </body>

@@ -98,6 +98,7 @@
             ${c.terms_days != null ? `<div class="kvrow"><span>Terms</span><div>Net ${c.terms_days} days</div></div>` : ''}
             ${c.notes ? `<div class="kvrow"><span>Notes</span><div class="pre">${esc(c.notes)}</div></div>` : ''}
             <div class="kvrow"><span>Added</span><div>${esc(U.fmtDay(c.created))}</div></div></section>
+          <section class="acard" id="cardsbox"></section>
           <section class="acard"><h3>Follow-ups</h3>
             <form id="task-form" class="taskform"><input type="text" id="task-text" placeholder="e.g. Send proposal" maxlength="300" required><input type="date" id="task-due"><button class="small-btn" type="submit">Add</button></form>
             ${openTasks.map((t) => `<label class="task ${t.due && t.due < U.today() ? 'late' : ''}"><input type="checkbox" data-task="${esc(t.id)}"><span>${esc(t.text)}${t.due ? `<small>${esc(fmtDate(t.due))}</small>` : ''}</span><button type="button" class="x" data-deltask="${esc(t.id)}" aria-label="Delete follow-up">×</button></label>`).join('') || '<div class="subtle">None open.</div>'}
@@ -110,6 +111,7 @@
     $('edit').addEventListener('click', () => customerForm(c, () => open(id)));
     $('newi').addEventListener('click', () => window.ESBilling.newInvoice({ customer_id: id, kind: 'invoice' }));
     $('newq').addEventListener('click', () => window.ESBilling.newInvoice({ customer_id: id, kind: 'quote' }));
+    if (window.ESCards) window.ESCards.box($('cardsbox'), c);
     $('newr').addEventListener('click', () => window.ESBilling.newRecurring({ customer_id: id }));
     el.querySelectorAll('[data-inv]').forEach((r) => r.addEventListener('click', () => window.ESBilling.openInvoice(r.dataset.inv)));
     el.querySelectorAll('[data-chat]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); window.ESAdmin.openChat(a.dataset.chat); }));

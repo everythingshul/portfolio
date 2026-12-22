@@ -42,12 +42,13 @@ export const DEFAULTS = {
   biz_name: 'Everything Shul', biz_address: '', biz_email: '', biz_phone: '', biz_taxid: '', logo_url: '',
   invoice_prefix: 'INV-', quote_prefix: 'Q-', next_invoice: '1001', next_quote: '1001',
   stripe_pk: '', invoice_pad: '0', terms_days: '30', quote_days: '30', tax_rate: '0', notes: '', terms: '', currency: 'usd', reminders: '1',
+  biz_legal: 'SHAKO TECH LLC',   // small company line under the logo on invoices, quotes and emails (blank = none)
   biz_timezone: 'America/New_York',
   ledger_accounts: 'Stripe,Business checking,Cash,Business credit card',
   ledger_paid_with: 'Credit card,Check,Cash,Zelle,ACH / bank transfer,Wire',
   ledger_categories: 'Sales,Refunds,Software and hosting,Email and text services,Payment processing fees,Office and equipment,Marketing,Contractors,Payroll,Taxes,Maaser,Other',
 };
-const TEXT_LIMITS = { biz_name: 120, biz_address: 400, biz_email: 200, biz_phone: 60, biz_taxid: 60, logo_url: 500, invoice_prefix: 12, quote_prefix: 12, notes: 1500, terms: 1500, currency: 3 };
+const TEXT_LIMITS = { biz_name: 120, biz_legal: 80, biz_address: 400, biz_email: 200, biz_phone: 60, biz_taxid: 60, logo_url: 500, invoice_prefix: 12, quote_prefix: 12, notes: 1500, terms: 1500, currency: 3 };
 
 export async function getSettings(env) {
   const rows = await all(env, 'SELECT k, v FROM settings');
@@ -362,10 +363,12 @@ export async function addPayment(env, p) {
     id, inv.id, inv.customer_id, cents, method, line1(p.ref, 120), p.stripe_ref || null, when, clean(p.note, 400), Date.now());
   if (ins.meta && ins.meta.changes === 0) return null;
   const was = inv.status;
+  const fromDraft = was === 'draft' && cents > 0;
+  if (fromDraft) await run(env, `UPDATE invoices SET status = 'sent', sent_at = ?, updated = ? WHERE id = ?`, Date.now(), Date.now(), inv.id);
   const after = await refreshPaid(env, inv.id);
   const label = { stripe: 'online (Stripe)', stripe_refund: 'Stripe refund', check: 'check', cash: 'cash', ach: 'bank transfer', zelle: 'Zelle', other: 'other', imported: 'imported' }[method] || method;
   await logAct(env, { customer_id: inv.customer_id, invoice_id: inv.id, type: 'payment',
-    text: `${cents < 0 ? 'Refund of' : 'Payment of'} ${money(Math.abs(cents), inv.currency)} ${cents < 0 ? 'recorded' : 'received'} (${label})${after.status === 'paid' && was !== 'paid' ? '. Invoice paid in full.' : ''}`, ts: when }).run();
+    text: `${cents < 0 ? 'Refund of' : 'Payment of'} ${money(Math.abs(cents), inv.currency)} ${cents < 0 ? 'recorded' : 'received'} (${label})${fromDraft ? '. The draft was marked as sent (no email went out)' : ''}${after.status === 'paid' && was !== 'paid' ? '. Invoice paid in full.' : ''}`, ts: when }).run();
   if (after.status === 'paid' && was !== 'paid') await run(env, `UPDATE customers SET status = 'active', updated = ? WHERE id = ? AND status = 'lead'`, Date.now(), inv.customer_id);
   return { id, invoice: after, becamePaid: after.status === 'paid' && was !== 'paid' };
 }

@@ -12,6 +12,7 @@
 .inv-head { display: flex; justify-content: space-between; gap: 28px; align-items: flex-start; }
 .inv-logo img { display: block; max-height: 96px; max-width: 280px; width: auto; }
 .inv-logo .inv-biz-name { font-size: 1.4rem; font-weight: 700; }
+.inv-legalname { margin-top: 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--soft); }
 .inv-title { text-align: right; flex-shrink: 0; }
 .inv-title h2 { margin: 0; font-family: inherit; font-weight: 700; font-size: 1.55rem; letter-spacing: 0; color: var(--ink); }
 .inv-title .d { margin-top: 6px; color: var(--ink2); font-size: 12.5px; }

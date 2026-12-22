@@ -355,6 +355,7 @@
       <div class="grid2"><label class="f"><span>Amount ($)</span><input id="qa" inputmode="decimal"></label><label class="f"><span>What is it for?</span><input id="qd" placeholder="Deposit, fee, hosting..."></label></div>
       <div class="fsec"><strong>How is it being paid?</strong></div>
       <label class="check pad"><input type="radio" name="qm" value="link" checked> Send a card payment link</label>
+      <label class="check pad"><input type="radio" name="qm" value="card"> Charge a card now (I will type it in)</label>
       <label class="check pad"><input type="radio" name="qm" value="received"> Already received (cash, check, Zelle...)</label>
       <div id="qlink"><label class="check pad"><input type="checkbox" id="qse" checked> Email the link to the customer</label></div>
       <div id="qrec" hidden><div class="grid2"><label class="f"><span>Paid with</span><select id="qpm"><option value="cash">Cash</option><option value="check">Check</option><option value="zelle">Zelle</option><option value="ach">ACH / bank transfer</option><option value="wire">Wire</option><option value="other">Other</option></select></label><label class="f"><span>Reference</span><input id="qr" placeholder="Check number, confirmation..."></label></div>
@@ -363,7 +364,7 @@
       <div class="modal-actions"><span class="grow"></span><button type="button" class="small-btn primary" id="go">Create link</button></div></div>`);
     const root = m.el; const q = (s) => root.querySelector(s);
     const mode = () => root.querySelector('input[name=qm]:checked').value;
-    const sync = () => { q('#qnew').hidden = !!q('#qc').value; q('#qlink').hidden = mode() !== 'link'; q('#qrec').hidden = mode() !== 'received'; q('#go').textContent = mode() === 'link' ? 'Create link' : 'Record payment'; };
+    const sync = () => { q('#qnew').hidden = !!q('#qc').value; q('#qlink').hidden = mode() !== 'link'; q('#qrec').hidden = mode() !== 'received'; q('#go').textContent = mode() === 'link' ? 'Create link' : mode() === 'card' ? 'Continue to card' : 'Record payment'; };
     root.addEventListener('change', sync); sync();
     q('#go').onclick = async () => {
       const err = q('.form-err'); err.textContent = '';
@@ -371,6 +372,7 @@
         const b = { customer_id: q('#qc').value || null, name: q('#qn').value, org: q('#qo').value, email: q('#qe').value, phone: q('#qph').value, amount_cents: toCents(q('#qa').value), description: q('#qd').value, mode: mode(), send_email: q('#qse').checked, method: q('#qpm').value, reference: q('#qr').value, send_receipt_email: q('#qrc').checked };
         const r = await post('payment/quick', b); after && after();
         if (r.paid) { m.close(); toast(`Payment recorded on ${r.number}`); return; }
+        if (r.card) { m.close(); window.ESCards.charge(r.invoice_id, () => after && after()); return; }
         q('#qout').innerHTML = `<div class="notice good"><strong>${esc(r.number)} is ready.</strong>${r.emailed ? ' The link was emailed.' : ''}<div class="inline" style="margin-top:8px"><input readonly value="${esc(r.url)}" id="qurl"><button type="button" class="small-btn" id="qcopy">Copy</button></div><p style="margin:8px 0 0"><a href="${esc(r.url)}" target="_blank" rel="noopener">Open the payment page ↗</a></p></div>`;
         q('#go').hidden = true; const c = q('#qcopy'); if (c) c.onclick = async () => { try { await navigator.clipboard.writeText(r.url); toast('Copied'); } catch (e) { q('#qurl').select(); } };
       } catch (x) { err.textContent = x.message; }

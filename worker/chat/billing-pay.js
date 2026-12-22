@@ -56,7 +56,7 @@ export async function publicInvoice(env, token) {
     lines: d.lines, subtotal: i.subtotal, discount_cents: i.discount_cents, discount_type: i.discount_type, discount_value: i.discount_value,
     tax_rate: i.tax_rate, tax_cents: i.tax_cents, total: i.total, paid: i.paid, balance: i.balance, notes: i.notes, terms: i.terms || s.terms,
     customer: { name: c.name, org: c.org, email: c.email, phone: c.phone, addr1: c.addr1, addr2: c.addr2, city: c.city, state: c.state, zip: c.zip, country: c.country },
-    business: { name: s.biz_name, address: s.biz_address, email: s.biz_email, phone: s.biz_phone, taxid: s.biz_taxid, logo_url: s.logo_url, website: String(env.SITE_URL || '').replace(/^https?:\/\//, '') },
+    business: { name: s.biz_name, legal: s.biz_legal, address: s.biz_address, email: s.biz_email, phone: s.biz_phone, taxid: s.biz_taxid, logo_url: s.logo_url, website: String(env.SITE_URL || '').replace(/^https?:\/\//, '') },
     payments: d.payments.map((p) => ({ amount_cents: p.amount_cents, received_at: p.received_at, method: p.method, ref: p.method === 'stripe' ? '' : p.ref })),
     can_pay: payable,
     // 'embedded' = the card form sits on this page (needs the publishable key); 'redirect' = Stripe's hosted page
@@ -156,7 +156,7 @@ export async function recordIntent(env, pi, when) {
   if (!invoiceId || pi.status !== 'succeeded') return null;
   const amount = pi.amount_received || pi.amount;
   const res = await addPayment(env, { invoice_id: invoiceId, amount_cents: amount, method: 'stripe', ref: pi.id, stripe_ref: 'pi:' + pi.id, received_at: when || Date.now() });
-  if (res) await afterPayment(env, invoiceId, amount, res.becamePaid);
+  if (res) await afterPayment(env, invoiceId, amount, res.becamePaid, { noReceipt: !!(pi.metadata && pi.metadata.no_receipt) });
   return res;
 }
 
@@ -224,12 +224,12 @@ async function verifyStripe(raw, header, secret) {
   return sigs.some((sig) => sig.length === mac.length && [...sig].reduce((a, ch, idx) => a | (ch.charCodeAt(0) ^ mac.charCodeAt(idx)), 0) === 0);
 }
 
-async function afterPayment(env, invoiceId, paid, becamePaid) {
+async function afterPayment(env, invoiceId, paid, becamePaid, opts) {
   const d = await getInvoice(env, invoiceId);
   const s = await getSettings(env);
   const link = payLink(env, d.invoice);
   const jobs = [];
-  if (d.customer.email) jobs.push(brevo(env, { to: [{ email: d.customer.email, name: d.customer.name }], replyTo: { email: s.biz_email, name: s.biz_name },
+  if (d.customer.email && !(opts && opts.noReceipt)) jobs.push(brevo(env, { to: [{ email: d.customer.email, name: d.customer.name }], replyTo: { email: s.biz_email, name: s.biz_name },
     subject: `Payment received for invoice ${d.invoice.number}`, htmlContent: receiptEmail(d, s, paid, link, env.SITE_URL) }));
   jobs.push(brevo(env, { to: [{ email: env.ADMIN_EMAIL }], subject: `${money(paid, d.invoice.currency)} received from ${d.customer.org || d.customer.name}`,
     htmlContent: paymentNotice(d, paid, adminLink(env, d.invoice), env.SITE_URL, becamePaid) }));

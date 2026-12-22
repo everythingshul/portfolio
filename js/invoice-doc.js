@@ -20,7 +20,7 @@
     const pays = (d.payments || []);
     return `<article class="inv-doc">
   <header class="inv-head">
-    <div class="inv-logo">${b.logo_url ? `<img src="${esc(b.logo_url)}" alt="${esc(b.name)}" onerror="this.outerHTML='<div class=&quot;inv-biz-name&quot;>${esc(b.name)}</div>'">` : `<div class="inv-biz-name">${esc(b.name)}</div>`}</div>
+    <div class="inv-logo">${b.logo_url ? `<img src="${esc(b.logo_url)}" alt="${esc(b.name)}" onerror="this.outerHTML='<div class=&quot;inv-biz-name&quot;>${esc(b.name)}</div>'">` : `<div class="inv-biz-name">${esc(b.name)}</div>`}${b.legal ? `<div class="inv-legalname">${esc(b.legal)}</div>` : ''}</div>
     <div class="inv-title"><h2>${q ? 'Quote' : 'Invoice'} #${esc(d.number)}</h2>
       <div class="d">${q ? 'Quote' : 'Issue'} Date: ${esc(date(d.issue_date))}</div>${d.due_date ? `<div class="d">${q ? 'Valid until' : 'Due Date'}: ${esc(date(d.due_date))}</div>` : ''}
       <span class="inv-badge ${esc(d.state)}">${esc(LABEL[d.state] || d.state)}</span></div>

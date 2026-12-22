@@ -136,7 +136,7 @@
 
   /* ------------------------------------------------------------------ one invoice */
   const docData = (d, s) => ({ ...d.invoice, lines: d.lines, customer: d.customer, payments: d.payments, terms: d.invoice.terms || s.terms,
-    business: { name: s.biz_name, address: s.biz_address, email: s.biz_email, phone: s.biz_phone, taxid: s.biz_taxid, logo_url: s.logo_url, website: location.host } });
+    business: { name: s.biz_name, legal: s.biz_legal, address: s.biz_address, email: s.biz_email, phone: s.biz_phone, taxid: s.biz_taxid, logo_url: s.logo_url, website: location.host } });
   const payUrl = (inv) => `${location.origin}/pay/?t=${inv.token}`;
 
   async function openInvoice(id) {
@@ -150,9 +150,9 @@
     const a = [];
     const btn = (key, label, cls) => `<button class="small-btn ${cls || ''} block" data-a="${key}">${label}</button>`;
     if (!q) {
-      if (i.status === 'draft') a.push(btn('send', 'Send invoice', 'primary'), btn('edit', 'Edit'));
+      if (i.status === 'draft') a.push(btn('send', 'Send invoice', 'primary'), btn('card', 'Charge a card'), btn('pay', 'Record a payment'), btn('edit', 'Edit'));
       else if (i.status === 'void') a.push(btn('reopen', 'Reopen'));
-      else { if (i.balance > 0) a.push(btn('pay', 'Record a payment', 'primary')); else a.push(btn('pay', 'Record payment or refund')); a.push(btn('edit', 'Edit')); if (i.balance > 0) a.push(btn('remind', 'Send reminder'), btn('send', 'Resend invoice')); }
+      else { if (i.balance > 0) a.push(btn('card', 'Charge a card', 'primary'), btn('pay', 'Record a payment')); else a.push(btn('pay', 'Record payment or refund')); a.push(btn('edit', 'Edit')); if (i.balance > 0) a.push(btn('remind', 'Send reminder'), btn('send', 'Resend invoice')); }
     } else {
       if (i.status === 'draft') a.push(btn('send', 'Send quote', 'primary'), btn('edit', 'Edit'));
       if (i.status === 'sent') a.push(btn('convert', 'Turn into an invoice', 'primary'), btn('send', 'Resend quote'), btn('accept', 'Mark accepted'), btn('decline', 'Mark declined'), btn('edit', 'Edit'));
@@ -167,7 +167,7 @@
       <div id="lblbar" class="lblbar no-print"></div>
       <div class="split inv-split"><div class="main"><div class="docwrap">${Doc.render(docData(d, s))}</div></div>
       <aside class="side no-print"><section class="acard"><h3>Actions</h3><div class="actions-col">${a.join('')}</div></section>
-        ${!q && i.status !== 'draft' && i.status !== 'void' ? `<section class="acard"><h3>Payments</h3>${d.payments.length ? d.payments.map((p) => { const back = d.payments.filter((x) => x.method === 'stripe_refund' && x.ref && x.ref === p.ref).reduce((a, x) => a - x.amount_cents, 0); const left = p.amount_cents - back; return `<div class="line"><span>${esc(U.fmtDay(p.received_at))} · ${esc(methodName(p.method))}${p.ref && p.method !== 'stripe' && p.method !== 'stripe_refund' ? ` <small>${esc(p.ref)}</small>` : ''}</span><span class="pr"><strong>${esc(money(p.amount_cents, i.currency))}</strong>${p.method === 'stripe' && left > 0 ? `<button class="small-btn" data-refund="${esc(p.id)}" data-left="${left}" title="Send money back to the customer's card">Refund</button>` : ''}${p.method === 'stripe' || p.method === 'stripe_refund' ? '' : `<button class="x" data-delpay="${esc(p.id)}" aria-label="Remove payment" title="Remove this payment record">×</button>`}</span></div>`; }).join('') : '<div class="subtle">No payments yet.</div>'}
+        ${!q && i.status !== 'void' && (i.status !== 'draft' || d.payments.length) ? `<section class="acard"><h3>Payments</h3>${d.payments.length ? d.payments.map((p) => { const back = d.payments.filter((x) => x.method === 'stripe_refund' && x.ref && x.ref === p.ref).reduce((a, x) => a - x.amount_cents, 0); const left = p.amount_cents - back; return `<div class="line"><span>${esc(U.fmtDay(p.received_at))} · ${esc(methodName(p.method))}${p.ref && p.method !== 'stripe' && p.method !== 'stripe_refund' ? ` <small>${esc(p.ref)}</small>` : ''}</span><span class="pr"><strong>${esc(money(p.amount_cents, i.currency))}</strong>${p.method === 'stripe' && left > 0 ? `<button class="small-btn" data-refund="${esc(p.id)}" data-left="${left}" title="Send money back to the customer's card">Refund</button>` : ''}${p.method === 'stripe' || p.method === 'stripe_refund' ? '' : `<button class="x" data-delpay="${esc(p.id)}" aria-label="Remove payment" title="Remove this payment record">×</button>`}</span></div>`; }).join('') : '<div class="subtle">No payments yet.</div>'}
           <label class="check pad"><input type="checkbox" id="autorem" ${i.auto_remind ? 'checked' : ''}> Send automatic reminders</label></section>` : ''}
         ${!q && i.status !== 'void' ? `<section class="acard"><h3>Online payment</h3><label class="check pad"><input type="checkbox" id="onlinepay" ${i.online_pay === 0 ? '' : 'checked'}> The customer can pay this invoice online (card or bank, through Stripe)</label><p class="anote">${i.online_pay === 0 ? 'Online payment is off for this invoice: the customer sees it but there is no Pay button. Record checks or cash yourself.' : 'Turn this off for an invoice that should be paid another way.'}</p></section>` : ''}
         <section class="acard"><h3>History</h3>${d.activity.length ? `<ul class="timeline">${d.activity.map((x) => `<li><time>${esc(U.fmtTime(x.ts))}</time><span>${esc(x.text)}</span></li>`).join('')}</ul>` : '<div class="subtle">Nothing yet.</div>'}</section></aside></div>`;
@@ -178,6 +178,7 @@
       send: () => sendFlow(d, () => openInvoice(id)),
       remind: async () => { if (await U.ask('Send a reminder?', `Email ${c.email || 'the customer'} a reminder that ${i.number} has ${money(i.balance, i.currency)} due.`, 'Send reminder')) { try { await api('/admin/b/invoice/remind', { method: 'POST', body: { id } }); toast('Reminder sent'); openInvoice(id); } catch (e) { toast(e.message); } } },
       pay: () => paymentForm(d, () => openInvoice(id)),
+      card: () => window.ESCards.charge(id, (stay) => { if (!stay) openInvoice(id); }),
       copy: async () => { try { await navigator.clipboard.writeText(payUrl(i)); toast('Link copied'); } catch (e) { prompt('Copy this link:', payUrl(i)); } },
       print: () => window.print(),
       dup: async () => { const r = await api('/admin/b/invoice/duplicate', { method: 'POST', body: { id } }); toast('Duplicated as a draft'); openInvoice(r.id); },
@@ -310,11 +311,10 @@
       cur = { ...d.invoice, lines: d.lines, discount_value: d.invoice.discount_type === 'pct' ? d.invoice.discount_value : d.invoice.discount_value / 100 };
     }
     const q = cur.kind === 'quote';
-    const custOpt = (id) => `<option value="">Choose a customer…</option>${customers.map((c) => `<option value="${esc(c.id)}"${c.id === id ? ' selected' : ''}>${esc(c.org ? c.org + (c.name && c.name !== c.org ? ' — ' + c.name : '') : c.name)}</option>`).join('')}<option value="__new">+ New customer…</option>`;
     el.innerHTML = `<div class="pagehead"><button class="small-btn" id="cancel">← Cancel</button><div class="titleblock"><h2>${existing ? 'Edit' : 'New'} ${q ? 'quote' : 'invoice'}${existing ? ' ' + esc(existing.number) : ''}</h2></div></div>
       <form id="ie" class="editor">
         <section class="acard"><div class="grid3">
-          <label class="f"><span>Customer</span><select name="customer_id" id="ie-cust">${custOpt(cur.customer_id)}</select></label>
+          <div class="f cpick"><span>Customer</span><input type="hidden" name="customer_id" id="ie-cust" value="${esc(cur.customer_id || '')}"><button type="button" class="cpick-btn" id="cp-btn"></button><div class="cpick-pop" id="cp-pop" hidden><input type="search" id="cp-q" placeholder="Search name, organization, email, phone…" autocomplete="off"><div id="cp-list"></div></div></div>
           <label class="f"><span>${q ? 'Quote' : 'Invoice'} date</span><input type="date" name="issue_date" id="ie-issue" value="${esc(cur.issue_date)}"></label>
           <label class="f"><span>${q ? 'Valid until' : 'Due date'}</span><input type="date" name="due_date" id="ie-due" value="${esc(cur.due_date)}"></label></div>
           ${q ? '' : '<div class="chips quickdue"><span class="subtle">Due in</span>' + [0, 7, 15, 30, 45, 60].map((n) => `<button type="button" class="chip" data-net="${n}">${n === 0 ? 'On receipt' : n + ' days'}</button>`).join('') + '</div>'}</section>
@@ -346,10 +346,29 @@
       $('ie-tax').value = c.tax_exempt ? 0 : (Number(s.tax_rate) || 0); totals();
     };
     $('ie-due').addEventListener('input', () => { $('ie-due').dataset.touched = '1'; });
-    $('ie-cust').addEventListener('change', (e) => {
-      if (e.target.value === '__new') { e.target.value = ''; window.ESCRM.form(null, async (newId) => { const r = await api('/admin/b/customers'); customers.splice(0, customers.length, ...r.customers); $('ie-cust').innerHTML = custOpt(newId); applyCustomer(newId); }); return; }
-      applyCustomer(e.target.value);
+    // searchable customer picker: email under each name, click the arrow to expand all details before choosing
+    const cpName = (c) => c.org ? c.org + (c.name && c.name !== c.org ? ' — ' + c.name : '') : c.name;
+    const cpOpen = new Set();
+    const cpDetails = (c) => { const a = [c.addr1, c.addr2, [c.city, c.state, c.zip].filter(Boolean).join(', '), c.country].filter(Boolean); const rows = [['Name', c.name], ['Organization', c.org], ['Email', c.email], ['Phone', c.phone], ['Address', a.join(', ')], ['Notes', c.notes]].filter((r) => r[1]); return rows.map((r) => `<div class="cp-row"><span>${esc(r[0])}</span><b>${esc(r[1])}</b></div>`).join('') || '<div class="cp-row"><span>No more details saved.</span></div>'; };
+    const cpLabel = () => { const c = customerById($('ie-cust').value); $('cp-btn').innerHTML = c ? `<b>${esc(cpName(c))}</b>${c.email ? `<small>${esc(c.email)}</small>` : ''}` : '<span class="muted">Choose a customer…</span>'; };
+    const cpDraw = () => {
+      const q = $('cp-q').value.trim().toLowerCase();
+      const hit = customers.filter((c) => !q || [c.name, c.org, c.email, c.phone, c.addr1, c.city].filter(Boolean).join(' ').toLowerCase().includes(q));
+      $('cp-list').innerHTML = `<div class="cp-item cp-new" data-id="__new">+ New customer…</div>` + (hit.map((c) => `<div class="cp-item" data-id="${esc(c.id)}"><div class="cp-main"><div class="cp-t"><b>${esc(cpName(c))}</b><small>${esc(c.email || 'No email saved')}</small></div><button type="button" class="cp-x" data-x="${esc(c.id)}" aria-label="Show all details" aria-expanded="${cpOpen.has(c.id)}">${cpOpen.has(c.id) ? '▴' : '▾'}</button></div>${cpOpen.has(c.id) ? `<div class="cp-det">${cpDetails(c)}</div>` : ''}</div>`).join('') || '<div class="cp-none">No customers match.</div>');
+    };
+    const cpShow = (on) => { $('cp-pop').hidden = !on; if (on) { $('cp-q').value = ''; cpDraw(); $('cp-q').focus(); } };
+    $('cp-btn').addEventListener('click', () => cpShow($('cp-pop').hidden));
+    $('cp-q').addEventListener('input', cpDraw);
+    $('cp-q').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); cpShow(false); } if (e.key === 'Enter') { e.preventDefault(); const f = $('cp-list').querySelector('.cp-item:not(.cp-new)'); if (f) f.click(); } });
+    $('cp-list').addEventListener('click', (e) => {
+      const x = e.target.closest('.cp-x');
+      if (x) { e.stopPropagation(); const id = x.dataset.x; cpOpen.has(id) ? cpOpen.delete(id) : cpOpen.add(id); cpDraw(); return; }
+      const it = e.target.closest('.cp-item'); if (!it) return;
+      if (it.dataset.id === '__new') { cpShow(false); window.ESCRM.form(null, async (newId) => { const r = await api('/admin/b/customers'); customers.splice(0, customers.length, ...r.customers); $('ie-cust').value = newId; cpLabel(); applyCustomer(newId); }); return; }
+      $('ie-cust').value = it.dataset.id; cpLabel(); cpShow(false); applyCustomer(it.dataset.id);
     });
+    document.addEventListener('click', (e) => { if (!$('cp-pop')) return; if (!e.target.closest('.cpick')) $('cp-pop').hidden = true; });
+    cpLabel();
     if (!existing) { if (cur.customer_id) applyCustomer(cur.customer_id); else setDue(q ? Number(s.quote_days) : Number(s.terms_days)); }
     $('cancel').addEventListener('click', () => { if (existing) openInvoice(existing.id); else if (init.customer_id) goCust(init.customer_id); else { chrome(); draw(); } });
     let mode = 'save';
@@ -555,7 +574,7 @@
     const s = await loadSettings(true);
     const f = (k, label, type, hint, attrs) => `<label class="f"><span>${label}</span><input name="${k}" type="${type || 'text'}" value="${esc(s[k])}" ${attrs || ''}>${hint ? `<small>${hint}</small>` : ''}</label>`;
     el.innerHTML = `<form id="sform"><div class="grid2">
-      ${card('Your business (shown on every invoice)', `${f('biz_name', 'Business name', 'text', '', 'maxlength="120"')}<label class="f"><span>Address</span><textarea name="biz_address" rows="3" maxlength="400">${esc(s.biz_address)}</textarea></label><div class="grid2">${f('biz_email', 'Email', 'email', 'Replies to invoices go here')}${f('biz_phone', 'Phone')}</div>${f('biz_taxid', 'Tax ID / EIN (optional)')}<label class="f"><span>Logo address</span><input name="logo_url" type="url" value="${esc(/\/assets\/logo\.png$/.test(s.logo_url) ? '' : s.logo_url)}" placeholder="Empty = the website logo"><small>A web address starting with https://</small></label>`)}
+      ${card('Your business (shown on every invoice)', `${f('biz_name', 'Business name', 'text', '', 'maxlength="120"')}${f('biz_legal', 'Company line under the logo', 'text', 'Small text under the logo on invoices, quotes and emails, e.g. your legal company name. Leave blank for none.', 'maxlength="80"')}<label class="f"><span>Address</span><textarea name="biz_address" rows="3" maxlength="400">${esc(s.biz_address)}</textarea></label><div class="grid2">${f('biz_email', 'Email', 'email', 'Replies to invoices go here')}${f('biz_phone', 'Phone')}</div>${f('biz_taxid', 'Tax ID / EIN (optional)')}<label class="f"><span>Logo address</span><input name="logo_url" type="url" value="${esc(/\/assets\/logo\.png$/.test(s.logo_url) ? '' : s.logo_url)}" placeholder="Empty = the website logo"><small>A web address starting with https://</small></label>`)}
       ${card('Numbering and defaults', `<div class="grid2">${f('invoice_prefix', 'Invoice number prefix')}${f('next_invoice', 'Next invoice number', 'number', '', 'min="1"')}${f('quote_prefix', 'Quote number prefix')}${f('next_quote', 'Next quote number', 'number', '', 'min="1"')}${f('invoice_pad', 'Pad numbers to this many digits', 'number', 'e.g. 7 gives 0003114. 0 = no padding', 'min="0" max="12"')}${f('terms_days', 'Payment due after (days)', 'number', '', 'min="0"')}${f('tax_rate', 'Default tax rate (%)', 'text')}</div>
         <label class="f"><span>Default message on invoices</span><textarea name="notes" rows="2" maxlength="1500">${esc(s.notes)}</textarea></label><label class="f"><span>Default terms</span><textarea name="terms" rows="2" maxlength="1500">${esc(s.terms)}</textarea></label>
         <label class="check pad"><input type="checkbox" name="reminders" ${s.reminders === '1' ? 'checked' : ''}> Send automatic payment reminders (3 days before the due date, on the day, then 7, 14 and 30 days late)</label>`)}
