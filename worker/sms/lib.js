@@ -21,7 +21,7 @@ export const phone10 = (v) => {
 };
 
 export const DEFAULTS = {
-  payg_enabled: '1', payg_rate_cents: '3',   // price of one credit on pay-as-you-go, in cents
+  payg_enabled: '0', payg_rate_cents: '3',   // price of one credit on pay-as-you-go, in cents
   payg_threshold_cents: '1000',              // the card is charged whenever this much is owed
   payg_max_days: '30',                       // ...or when the oldest unpaid usage is this old
   mms_credits: '3', free_credits: '0', stripe_pk: '',

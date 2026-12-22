@@ -26,7 +26,7 @@ await api('/auth/login', { email: 'a@example.com', password: pw.replace(/.$/, '0
 
 // admin pricing
 const A = 'admin-pass';
-await api('/admin/settings', { sms_number: '(800) 555-0199', stripe_pk: 'pk_test_abc', payg_rate_cents: 3, payg_threshold_cents: 100 }, A);
+await api('/admin/settings', { sms_number: '(800) 555-0199', payg_enabled: 1, stripe_pk: 'pk_test_abc', payg_rate_cents: 3, payg_threshold_cents: 100 }, A);
 await api('/admin/plans', { type: 'onetime', name: 'Starter', price_cents: 1000, credits: 100, active: true }, A);
 await api('/admin/plans', { type: 'monthly', name: 'Basic', price_cents: 2000, credits: 500, active: true }, A);
 await api('/admin/overview', null, 'nope', 401);
