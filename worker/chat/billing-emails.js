@@ -2,6 +2,7 @@
 import { C, esc, shell, heading, button, multiline } from './emails.js';
 import { money } from './billing.js';
 
+const pn = (i) => i.public_number || i.number;
 const fmtDate = (s) => (s ? new Date(s + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : '');
 const first = (c) => String(c.name || c.org || '').trim().split(/\s+/)[0] || 'there';
 
@@ -26,16 +27,16 @@ export function invoiceEmail(d, s, link, siteUrl, reminder) {
   const isQuote = i.kind === 'quote';
   const word = isQuote ? 'quote' : 'invoice';
   let title, intro;
-  if (isQuote) { title = `Your quote ${i.number}`; intro = `Here is the quote you asked for from ${s.biz_name}. You can look it over and accept it online.`; }
-  else if (reminder && reminder.kind === 'overdue') { title = `Invoice ${i.number} is past due`; intro = `This is a friendly reminder that invoice ${i.number} was due on ${fmtDate(i.due_date)} and still has a balance. If you have already paid, thank you, and please ignore this.`; }
-  else if (reminder && reminder.kind === 'due') { title = `Invoice ${i.number} is due today`; intro = `A quick reminder that invoice ${i.number} is due today.`; }
-  else if (reminder) { title = `Invoice ${i.number} is due soon`; intro = `A quick reminder that invoice ${i.number} is due on ${fmtDate(i.due_date)}.`; }
-  else { title = `Invoice ${i.number} from ${s.biz_name}`; intro = `Thank you for your business. Here is your invoice from ${s.biz_name}.`; }
+  if (isQuote) { title = `Your quote ${pn(i)}`; intro = `Here is the quote you asked for from ${s.biz_name}. You can look it over and accept it online.`; }
+  else if (reminder && reminder.kind === 'overdue') { title = `Invoice ${pn(i)} is past due`; intro = `This is a friendly reminder that invoice ${pn(i)} was due on ${fmtDate(i.due_date)} and still has a balance. If you have already paid, thank you, and please ignore this.`; }
+  else if (reminder && reminder.kind === 'due') { title = `Invoice ${pn(i)} is due today`; intro = `A quick reminder that invoice ${pn(i)} is due today.`; }
+  else if (reminder) { title = `Invoice ${pn(i)} is due soon`; intro = `A quick reminder that invoice ${pn(i)} is due on ${fmtDate(i.due_date)}.`; }
+  else { title = `Invoice ${pn(i)} from ${s.biz_name}`; intro = `Thank you for your business. Here is your invoice from ${s.biz_name}.`; }
   const content = `${heading(title)}
 <p style="margin:0 0 16px;">Hi ${esc(first(c))},</p>
 <p style="margin:0 0 20px;">${esc(intro)}</p>
 ${summary([
-    [isQuote ? 'Quote' : 'Invoice', esc(i.number)],
+    [isQuote ? 'Quote' : 'Invoice', esc(pn(i))],
     ['Date', esc(fmtDate(i.issue_date))],
     i.due_date ? [isQuote ? 'Valid until' : 'Due', esc(fmtDate(i.due_date))] : null,
     isQuote ? ['Total', esc(money(i.total, cur)), true] : ['Amount due', esc(money(i.balance, cur)), true],
@@ -44,16 +45,16 @@ ${lineTable(d)}
 ${i.notes ? `<div style="background:${C.panel2};border-left:3px solid ${C.gold};padding:14px 16px;border-radius:4px;margin:0 0 22px;">${multiline(i.notes)}</div>` : ''}
 <p style="margin:0 0 22px;">${button(link, isQuote ? 'View and accept the quote' : 'View and pay the invoice')}</p>
 <p style="margin:0 0 24px;font-size:13px;color:${C.muted};">${isQuote ? 'You can accept or decline the quote on that page.' : 'You can pay by card or bank transfer on that page, and download a copy of the ' + word + '.'} Questions? Just reply to this email. Our <a href="${esc(siteUrl)}/terms.html" style="color:${C.goldDark};">Terms and Conditions</a> apply.</p>`;
-  return shell({ siteUrl, preheader: `${i.number}: ${money(isQuote ? i.total : i.balance, cur)}`, title, content });
+  return shell({ siteUrl, preheader: `${pn(i)}: ${money(isQuote ? i.total : i.balance, cur)}`, title, content });
 }
 
 export const invoiceSubject = (d, s, reminder) => {
   const i = d.invoice, cur = i.currency;
-  if (i.kind === 'quote') return `Quote ${i.number} from ${s.biz_name} (${money(i.total, cur)})`;
-  if (reminder && reminder.kind === 'overdue') return `Past due: invoice ${i.number} (${money(i.balance, cur)})`;
-  if (reminder && reminder.kind === 'due') return `Due today: invoice ${i.number} (${money(i.balance, cur)})`;
-  if (reminder) return `Reminder: invoice ${i.number} is due ${fmtDate(i.due_date)}`;
-  return `Invoice ${i.number} from ${s.biz_name} (${money(i.total, cur)})`;
+  if (i.kind === 'quote') return `Quote ${pn(i)} from ${s.biz_name} (${money(i.total, cur)})`;
+  if (reminder && reminder.kind === 'overdue') return `Past due: invoice ${pn(i)} (${money(i.balance, cur)})`;
+  if (reminder && reminder.kind === 'due') return `Due today: invoice ${pn(i)} (${money(i.balance, cur)})`;
+  if (reminder) return `Reminder: invoice ${pn(i)} is due ${fmtDate(i.due_date)}`;
+  return `Invoice ${pn(i)} from ${s.biz_name} (${money(i.total, cur)})`;
 };
 
 // To the customer: thank you, payment received.
@@ -62,8 +63,8 @@ export function receiptEmail(d, s, paidCents, link, siteUrl) {
   const left = i.balance;
   const content = `${heading('Payment received. Thank you!')}
 <p style="margin:0 0 16px;">Hi ${esc(first(d.customer))},</p>
-<p style="margin:0 0 20px;">We received your payment of <strong>${esc(money(paidCents, cur))}</strong> for invoice ${esc(i.number)}.${left > 0 ? ` The remaining balance is ${esc(money(left, cur))}.` : ' The invoice is now paid in full.'}</p>
-${summary([['Invoice', esc(i.number)], ['Amount paid', esc(money(paidCents, cur)), true], left > 0 ? ['Balance', esc(money(left, cur))] : null])}
+<p style="margin:0 0 20px;">We received your payment of <strong>${esc(money(paidCents, cur))}</strong> for invoice ${esc(pn(i))}.${left > 0 ? ` The remaining balance is ${esc(money(left, cur))}.` : ' The invoice is now paid in full.'}</p>
+${summary([['Invoice', esc(pn(i))], ['Amount paid', esc(money(paidCents, cur)), true], left > 0 ? ['Balance', esc(money(left, cur))] : null])}
 <p style="margin:0 0 22px;">${button(link, 'View the invoice')}</p>
 <p style="margin:0 0 24px;font-size:13px;color:${C.muted};">Stripe also emails a card receipt. Keep this email for your records.</p>`;
   return shell({ siteUrl, preheader: `Payment of ${money(paidCents, cur)} received`, title: 'Payment received', content });
@@ -74,8 +75,8 @@ export function refundEmail(d, s, cents, link, siteUrl) {
   const i = d.invoice, cur = i.currency;
   const content = `${heading('Your refund is on its way')}
 <p style="margin:0 0 16px;">Hi ${esc(first(d.customer))},</p>
-<p style="margin:0 0 20px;">We refunded <strong>${esc(money(cents, cur))}</strong> from invoice ${esc(i.number)} to your original payment method. It usually shows up within 5 to 10 business days, depending on your bank.</p>
-${summary([['Invoice', esc(i.number)], ['Refunded', esc(money(cents, cur)), true]])}
+<p style="margin:0 0 20px;">We refunded <strong>${esc(money(cents, cur))}</strong> from invoice ${esc(pn(i))} to your original payment method. It usually shows up within 5 to 10 business days, depending on your bank.</p>
+${summary([['Invoice', esc(pn(i))], ['Refunded', esc(money(cents, cur)), true]])}
 <p style="margin:0 0 22px;">${button(link, 'View the invoice')}</p>
 <p style="margin:0 0 24px;font-size:13px;color:${C.muted};">Questions? Just reply to this email.</p>`;
   return shell({ siteUrl, preheader: `${money(cents, cur)} refunded`, title: 'Refund', content });

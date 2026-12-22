@@ -219,6 +219,9 @@ and footer.
    prefix + counter padded to `invoice_pad` digits (production uses prefix "" and 7 digits, e.g. 0003114, continuing the Wix numbering).
    Setting `biz_legal` (default "SHAKO TECH LLC", Billing -> Settings, blank = none) is a small company line under the logo on the invoice/quote document,
    the invoice PDF and every email the chat Worker sends (the shared header has a `<!--legal-->` mark that mail.js fills in when the email is sent).
+   **Two numbers per invoice/quote:** `number` is consecutive and private (admin only); `public_number` is a random 7-digit number (billing.js `randomPublicNumber`,
+   column from billing-migrate-5.sql) shown on the customer's page, PDF, emails, receipts and Stripe descriptions, so customers can not count your jobs. The admin shows
+   "Customer sees #..." and searches both. Invoices already sent before this keep the number their customer saw (filled in lazily by `getInvoice`).
    **Charging cards yourself and cards on file** (admin/cards.js, worker/chat/billing-cards.js): invoice page -> "Charge a card" (draft or sent invoices, full or partial
    amount), customer page -> "Cards on file", Payments -> Take a payment -> "Charge a card now". Card numbers are typed only into Stripe's Payment Element (never our
    inputs or Worker); saved cards live in Stripe (customer id kept in `customers.stripe_customer_id`, billing-migrate-4.sql) and the list is read live. New card:

@@ -245,7 +245,7 @@ export async function invoicePdf(env, id) {
   if (s.biz_legal) { t(String(s.biz_legal).toUpperCase(), { size: 8, bold: true, color: grey }); pdf.y -= 12; }
   pdf.y -= 4; t([s.biz_phone, s.biz_email].filter(Boolean).join('   '), { color: grey }); pdf.y -= 30;
   const label = i.kind === 'quote' ? 'Quote' : 'Invoice';
-  t(`${label} ${i.number}`, { size: 14, bold: true }); t(String(i.state || i.status).toUpperCase(), { right: R, bold: true, color: i.state === 'paid' ? [0.2, 0.5, 0.1] : grey }); pdf.y -= 16;
+  t(`${label} ${i.public_number || i.number}`, { size: 14, bold: true }); t(String(i.state || i.status).toUpperCase(), { right: R, bold: true, color: i.state === 'paid' ? [0.2, 0.5, 0.1] : grey }); pdf.y -= 16;
   t(`Date: ${fmtDay(i.issue_date)}${i.due_date ? `     ${i.kind === 'quote' ? 'Valid until' : 'Due'}: ${fmtDay(i.due_date)}` : ''}`, { color: grey }); pdf.y -= 24;
   if (i.title) { t(i.title, { bold: true }); pdf.y -= 20; }
   t('Bill to', { bold: true }); pdf.y -= 14; t(`${c.name || ''}${c.org ? ', ' + c.org : ''}`); pdf.y -= 12; t(`${c.email || ''}  ${c.phone || ''}`, { color: grey }); pdf.y -= 28;

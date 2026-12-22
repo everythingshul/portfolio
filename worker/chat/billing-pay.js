@@ -52,7 +52,7 @@ export async function publicInvoice(env, token) {
   const i = d.invoice, c = d.customer;
   const payable = !!env.STRIPE_SECRET_KEY && i.online_pay !== 0 && i.kind === 'invoice' && i.status === 'sent' && i.balance >= 50;
   return {
-    kind: i.kind, number: i.number, title: i.title || '', state: i.state, status: i.status, issue_date: i.issue_date, due_date: i.due_date, currency: i.currency,
+    kind: i.kind, number: i.public_number || i.number, title: i.title || '', state: i.state, status: i.status, issue_date: i.issue_date, due_date: i.due_date, currency: i.currency,
     lines: d.lines, subtotal: i.subtotal, discount_cents: i.discount_cents, discount_type: i.discount_type, discount_value: i.discount_value,
     tax_rate: i.tax_rate, tax_cents: i.tax_cents, total: i.total, paid: i.paid, balance: i.balance, notes: i.notes, terms: i.terms || s.terms,
     customer: { name: c.name, org: c.org, email: c.email, phone: c.phone, addr1: c.addr1, addr2: c.addr2, city: c.city, state: c.state, zip: c.zip, country: c.country },
@@ -117,9 +117,9 @@ export async function createCheckout(env, token) {
     mode: 'payment',
     client_reference_id: i.id,
     customer_email: d.customer.email || undefined,
-    line_items: { 0: { quantity: 1, price_data: { currency: i.currency, unit_amount: i.balance, product_data: { name: `Invoice ${i.number}`, description: `${s.biz_name}${d.customer.org ? ' – ' + d.customer.org : ''}` } } } },
+    line_items: { 0: { quantity: 1, price_data: { currency: i.currency, unit_amount: i.balance, product_data: { name: `Invoice ${i.public_number || i.number}`, description: `${s.biz_name}${d.customer.org ? ' – ' + d.customer.org : ''}` } } } },
     metadata: { invoice_id: i.id, invoice_number: i.number },
-    payment_intent_data: { description: `Invoice ${i.number}`, metadata: { invoice_id: i.id, invoice_number: i.number } },
+    payment_intent_data: { description: `Invoice ${i.public_number || i.number}`, metadata: { invoice_id: i.id, invoice_number: i.number } },
     success_url: `${payLink(env, i)}&paid=1`,
     cancel_url: payLink(env, i),
   });
@@ -145,7 +145,7 @@ export async function createIntent(env, token) {
   if (!s.stripe_pk) throw fail('Card payment on this page is not set up yet.', 503);
   const pi = await stripe(env, '/payment_intents', {
     amount: i.balance, currency: i.currency, automatic_payment_methods: { enabled: true },
-    description: `Invoice ${i.number}`, receipt_email: d.customer.email || undefined,
+    description: `Invoice ${i.public_number || i.number}`, receipt_email: d.customer.email || undefined,
     metadata: { invoice_id: i.id, invoice_number: i.number },
   });
   return { client_secret: pi.client_secret, id: pi.id, amount: i.balance, pk: s.stripe_pk };
@@ -194,7 +194,7 @@ export async function refundPayment(env, paymentId, o) {
       const d = await getInvoice(env, p.invoice_id); const s = await getSettings(env);
       if (d.customer.email) {
         await brevo(env, { to: [{ email: d.customer.email, name: d.customer.name }], replyTo: { email: s.biz_email, name: s.biz_name }, bcc: [{ email: env.ADMIN_EMAIL }],
-          subject: `Refund for invoice ${d.invoice.number}: ${money(amount, d.invoice.currency)}`, htmlContent: refundEmail(d, s, amount, payLink(env, d.invoice), env.SITE_URL) });
+          subject: `Refund for invoice ${d.invoice.public_number || d.invoice.number}: ${money(amount, d.invoice.currency)}`, htmlContent: refundEmail(d, s, amount, payLink(env, d.invoice), env.SITE_URL) });
         emailed = true;
       }
     } catch (e) { console.error('refund email', e.message); }
@@ -230,7 +230,7 @@ async function afterPayment(env, invoiceId, paid, becamePaid, opts) {
   const link = payLink(env, d.invoice);
   const jobs = [];
   if (d.customer.email && !(opts && opts.noReceipt)) jobs.push(brevo(env, { to: [{ email: d.customer.email, name: d.customer.name }], replyTo: { email: s.biz_email, name: s.biz_name },
-    subject: `Payment received for invoice ${d.invoice.number}`, htmlContent: receiptEmail(d, s, paid, link, env.SITE_URL) }));
+    subject: `Payment received for invoice ${d.invoice.public_number || d.invoice.number}`, htmlContent: receiptEmail(d, s, paid, link, env.SITE_URL) }));
   jobs.push(brevo(env, { to: [{ email: env.ADMIN_EMAIL }], subject: `${money(paid, d.invoice.currency)} received from ${d.customer.org || d.customer.name}`,
     htmlContent: paymentNotice(d, paid, adminLink(env, d.invoice), env.SITE_URL, becamePaid) }));
   const r = await Promise.allSettled(jobs);
