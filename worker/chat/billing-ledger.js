@@ -241,7 +241,9 @@ export async function invoicePdf(env, id) {
   const pdf = new Pdf(); const L = 54, R = 558; const grey = [0.35, 0.42, 0.48], ink = [0.06, 0.13, 0.18];
   const need = (h) => { if (pdf.y - h < 60) pdf.newPage(); };
   const t = (txt, o = {}) => pdf.text(txt, o);
-  t(s.biz_name, { size: 20, bold: true }); pdf.y -= 18; t([s.biz_phone, s.biz_email].filter(Boolean).join('   '), { color: grey }); pdf.y -= 30;
+  t(s.biz_name, { size: 20, bold: true }); pdf.y -= 14;
+  if (s.biz_legal) { t(String(s.biz_legal).toUpperCase(), { size: 8, bold: true, color: grey }); pdf.y -= 12; }
+  pdf.y -= 4; t([s.biz_phone, s.biz_email].filter(Boolean).join('   '), { color: grey }); pdf.y -= 30;
   const label = i.kind === 'quote' ? 'Quote' : 'Invoice';
   t(`${label} ${i.number}`, { size: 14, bold: true }); t(String(i.state || i.status).toUpperCase(), { right: R, bold: true, color: i.state === 'paid' ? [0.2, 0.5, 0.1] : grey }); pdf.y -= 16;
   t(`Date: ${fmtDay(i.issue_date)}${i.due_date ? `     ${i.kind === 'quote' ? 'Valid until' : 'Due'}: ${fmtDay(i.due_date)}` : ''}`, { color: grey }); pdf.y -= 24;

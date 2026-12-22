@@ -217,6 +217,8 @@ and footer.
    Invoice documents follow the old Wix invoices' look (css/invoice.css: navy text, light-blue table header, balance box); an invoice has a
    `title` shown above the items, and the first row of a line's text is the item name with the rest as grey details. Invoice numbers use
    prefix + counter padded to `invoice_pad` digits (production uses prefix "" and 7 digits, e.g. 0003114, continuing the Wix numbering).
+   Setting `biz_legal` (default "SHAKO TECH LLC", Billing -> Settings, blank = none) is a small company line under the logo on the invoice/quote document,
+   the invoice PDF and every email the chat Worker sends (the shared header has a `<!--legal-->` mark that mail.js fills in when the email is sent).
    Exports (customers, invoices, payments, analytics) are real .xlsx files built by worker/chat/xlsx.js (no libraries) so Hebrew and other
    languages open correctly; never switch them back to CSV. Imports still read CSV (that is what Wix exports).
 

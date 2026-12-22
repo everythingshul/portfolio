@@ -19,7 +19,7 @@ export function shell({ siteUrl, preheader, title, content }) {
 <tr><td align="center">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:${C.panel};border:1px solid ${C.border};border-radius:10px;overflow:hidden;">
 <tr><td style="background:${C.dark};padding:22px 28px;border-bottom:3px solid ${C.gold};">
-<a href="${esc(siteUrl)}" style="text-decoration:none;"><img src="${esc(siteUrl)}/assets/logo-light.png" alt="Everything Shul" height="44" style="display:block;height:44px;width:auto;border:0;"></a>
+<a href="${esc(siteUrl)}" style="text-decoration:none;"><img src="${esc(siteUrl)}/assets/logo-light.png" alt="Everything Shul" height="44" style="display:block;height:44px;width:auto;border:0;"></a><!--legal-->
 </td></tr>
 <tr><td style="padding:30px 28px 8px;font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;color:${C.body};font-size:15px;line-height:1.6;">
 ${content}

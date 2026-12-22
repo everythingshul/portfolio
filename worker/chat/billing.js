@@ -42,12 +42,13 @@ export const DEFAULTS = {
   biz_name: 'Everything Shul', biz_address: '', biz_email: '', biz_phone: '', biz_taxid: '', logo_url: '',
   invoice_prefix: 'INV-', quote_prefix: 'Q-', next_invoice: '1001', next_quote: '1001',
   stripe_pk: '', invoice_pad: '0', terms_days: '30', quote_days: '30', tax_rate: '0', notes: '', terms: '', currency: 'usd', reminders: '1',
+  biz_legal: 'SHAKO TECH LLC',   // small company line under the logo on invoices, quotes and emails (blank = none)
   biz_timezone: 'America/New_York',
   ledger_accounts: 'Stripe,Business checking,Cash,Business credit card',
   ledger_paid_with: 'Credit card,Check,Cash,Zelle,ACH / bank transfer,Wire',
   ledger_categories: 'Sales,Refunds,Software and hosting,Email and text services,Payment processing fees,Office and equipment,Marketing,Contractors,Payroll,Taxes,Maaser,Other',
 };
-const TEXT_LIMITS = { biz_name: 120, biz_address: 400, biz_email: 200, biz_phone: 60, biz_taxid: 60, logo_url: 500, invoice_prefix: 12, quote_prefix: 12, notes: 1500, terms: 1500, currency: 3 };
+const TEXT_LIMITS = { biz_name: 120, biz_legal: 80, biz_address: 400, biz_email: 200, biz_phone: 60, biz_taxid: 60, logo_url: 500, invoice_prefix: 12, quote_prefix: 12, notes: 1500, terms: 1500, currency: 3 };
 
 export async function getSettings(env) {
   const rows = await all(env, 'SELECT k, v FROM settings');
