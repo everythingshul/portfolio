@@ -63,7 +63,7 @@ export default {
       if (path.startsWith('/auth/') && request.method === 'POST') return json(await authRoutes(env, path, body, ip));
       if (path.startsWith('/admin/')) {
         const t = (request.headers.get('Authorization') || '').replace('Bearer ', '');
-        if (!env.ADMIN_TOKEN || !safeEqual(t, env.ADMIN_TOKEN)) { await limit(env, 'admin:' + ip, 10, 9e5); throw fail('Wrong password.', 401); }
+        if (!(env.MAIN ? await env.MAIN.checkAdmin(t) : safeEqual(t, env.ADMIN_TOKEN))) { await limit(env, 'admin:' + ip, 10, 9e5); throw fail('Wrong password.', 401); }
         return json(await adminRoutes(env, request.method, path, url, body));
       }
       const a = await session(env, request);

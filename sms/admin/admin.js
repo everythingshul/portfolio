@@ -1,20 +1,20 @@
 (() => {
   const { esc, money, num, date, api, toast } = window.ES;
   const app = document.getElementById('app');
-  const KEY = 'es_sms_admin';
-  let token = sessionStorage.getItem(KEY) || '';
+  const KEY = 'es-admin-token';   // the main admin's sign-in: signing in once covers both
+  let token = localStorage.getItem(KEY) || '';
   const call = (path, body) => api('/admin/' + path, body, token);
   const guard = (fn) => async (e) => { if (e && e.type === 'submit') e.preventDefault(); try { await fn(e); } catch (x) { toast(x.message, true); } };
   const on = (sel, type, fn) => app.querySelectorAll(sel).forEach((el) => el.addEventListener(type, guard(() => fn(el))));
   const table = (head, rows) => rows.length ? `<div class="scroll"><table><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<p>Nothing yet.</p>';
   const stats = (list) => `<div class="stats">${list.map(([v, l]) => `<div class="stat"><b>${v}</b>${l}</div>`).join('')}</div>`;
   const TABS = ['overview', 'pricing', 'accounts', 'incoming', 'messages', 'payments'];
-  const frame = (tab, html) => { app.innerHTML = `<div class="tabs">${TABS.map((t) => `<a href="#${t}" class="${t === tab ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</a>`).join('')}</div>${html}`; };
+  const frame = (tab, html) => { app.innerHTML = `<div class="tabs">${TABS.map((t) => `<a href="#${t}" class="${t === tab ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</a>`).join('')}<a href="/admin/">Main admin</a></div>${html}`; };
 
   const views = {
     async overview() {
       const d = await call('overview'), t = d.totals, u = d.upstream;
-      const names = { number: 'Sending number (Pricing, Settings)', sending: 'Sending (SMS_API_KEY)', webhook: 'Incoming texts (SMS_WEBHOOK_SECRET)', cards: 'Card charges (STRIPE_SECRET_KEY)', email: 'Emails (BREVO_API_KEY)' };
+      const names = { number: 'Sending number (Pricing, Settings)', sending: 'Sending (SMS_API_KEY)', webhook: 'Incoming texts (SMS_WEBHOOK_SECRET)', cards: 'Card charges (main site Stripe key)', email: 'Emails (main site Brevo key)' };
       const missing = Object.keys(names).filter((k) => !d.ready[k]);
       frame('overview', `${missing.length ? `<div class="note bad">Still to set up: ${missing.map((k) => names[k]).join(', ')}.</div>` : ''}
         ${stats([[num(t.accounts), 'accounts'], [num(t.sent), 'texts sent'], [num(t.queued), 'waiting to send'], [money(t.revenue), 'collected'], [money(t.owed), 'pay-as-you-go owed'], [u ? (u.creditsRemaining != null ? num(u.creditsRemaining) : '$' + u.balanceRemaining) : '—', 'left at SimpleSender']])}`);
@@ -29,7 +29,7 @@
       frame('pricing', `<h1>Packages</h1><p class="fine">A new price applies to new purchases; current subscribers keep theirs.</p>${plans.map(planForm).join('<hr style="border-color:var(--rule);margin-top:16px">')}<h2>New package</h2>${planForm({})}
         <h2>Settings</h2><form class="narrow" id="sf"><label for="s-on">Pay as you go</label><select id="s-on" name="payg_enabled"><option value="1">Offered</option><option value="0"${s.payg_enabled === '1' ? '' : ' selected'}>Off</option></select>
         ${input('payg_rate_cents', 'Pay-as-you-go price per credit (cents)', s.payg_rate_cents)}${input('payg_threshold_cents', 'Charge the card when this much is owed (cents)', s.payg_threshold_cents)}${input('payg_max_days', 'Or after this many days', s.payg_max_days)}
-        ${input('sms_number', 'Sending number', s.sms_number, 'type="tel"')}${input('mms_credits', 'Credits for a picture message', s.mms_credits)}${input('free_credits', 'Free credits for new accounts', s.free_credits)}${input('stripe_pk', 'Stripe publishable key (pk_…)', s.stripe_pk, 'type="text"')}<button class="btn" type="submit">Save settings</button></form>`);
+        ${input('sms_number', 'Sending number', s.sms_number, 'type="tel"')}${input('mms_credits', 'Credits for a picture message', s.mms_credits)}${input('free_credits', 'Free credits for new accounts', s.free_credits)}<button class="btn" type="submit">Save settings</button></form>`);
       on('.plan-row', 'submit', async (f) => { const v = Object.fromEntries(new FormData(f)); await call('plans', { ...v, id: f.dataset.id, price_cents: Math.round(Number(v.price) * 100), active: !!v.active }); toast('Saved.'); await views.pricing(); });
       on('#sf', 'submit', async (f) => { await call('settings', Object.fromEntries(new FormData(f))); toast('Saved.'); });
     },
@@ -58,12 +58,12 @@
 
   function login(msg) {
     app.innerHTML = `<div class="narrow"><h1>Texting admin</h1>${msg ? `<div class="note bad">${esc(msg)}</div>` : ''}<form id="lf"><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required /><button class="btn">Sign in</button></form></div>`;
-    on('#lf', 'submit', async () => { token = document.getElementById('pw').value; sessionStorage.setItem(KEY, token); await route(); });
+    on('#lf', 'submit', async () => { token = document.getElementById('pw').value; localStorage.setItem(KEY, token); await route(); });
   }
   async function route() {
     if (!token) return login();
     try { await (views[location.hash.slice(1)] || views.overview)(); }
-    catch (e) { if (e.status === 401) { token = ''; sessionStorage.removeItem(KEY); } login(e.message); }
+    catch (e) { if (e.status === 401) { token = ''; localStorage.removeItem(KEY); } login(e.message); }
   }
   window.addEventListener('hashchange', route);
   route();

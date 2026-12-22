@@ -4,13 +4,9 @@ Pages: `/sms/` (public), `/sms/portal/` (customers), `/sms/admin/` (owner). This
 
 ## Setup
 1. `tools/deploy-sms.sh`, then commit `wrangler.toml` and `sms/config.js`.
-2. Cloudflare -> Workers & Pages -> everythingshul-sms -> Settings -> Variables and Secrets, add as **Secret**:
-   - `SMS_API_KEY` the new SimpleSender key (Developer -> Docs & Keys)
-   - `SMS_WEBHOOK_SECRET` any long random text
-   - `ADMIN_TOKEN` a long password for /sms/admin/
-   - `STRIPE_SECRET_KEY`, `BREVO_API_KEY`
+2. Cloudflare -> Workers & Pages -> everythingshul-sms -> Settings -> Variables and Secrets, add as **Secret**: `SMS_API_KEY` (the SimpleSender key) and `SMS_WEBHOOK_SECRET` (any long random text). Stripe, Brevo and the admin password come from the main site's Worker (`worker/chat/shared.js`), which must be deployed first.
 3. SimpleSender -> Developer -> Webhook settings: URL `<worker>/hook/sms`, the same signing secret, enabled.
-4. /sms/admin/ -> Pricing: type the sending number (nothing is sent without it), add packages and prices, paste the Stripe publishable key.
+4. /sms/admin/ -> Pricing: type the sending number (nothing is sent without it), add packages and prices. The Stripe publishable key is the one in the main admin (Billing -> Settings).
 
 ## Behaviour
 - One number for everyone; every text starts with the organization name. A shortcode belongs to one group system-wide.

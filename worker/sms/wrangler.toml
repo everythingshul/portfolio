@@ -25,5 +25,11 @@ class_name = "Sender"
 tag = "v1"
 new_sqlite_classes = ["Sender"]
 
+# Stripe, Brevo and the admin password are the main site's (worker/chat/shared.js).
+[[services]]
+binding = "MAIN"
+service = "everythingshul-chat"
+entrypoint = "Shared"
+
 # Secrets, typed into Cloudflare by the owner (never committed):
-#   SMS_API_KEY, SMS_WEBHOOK_SECRET, ADMIN_TOKEN, BREVO_API_KEY, STRIPE_SECRET_KEY
+#   SMS_API_KEY, SMS_WEBHOOK_SECRET

@@ -9,7 +9,7 @@ export async function adminRoutes(env, method, path, url, b) {
     if (env.SMS_API_KEY) try { const r = await fetch(`${env.SMS_API_BASE}/v1/messages/credits`, { headers: { Authorization: `Bearer ${env.SMS_API_KEY}` } }); if (r.ok) upstream = await r.json(); } catch { /* shown as unknown */ }
     return { upstream, totals: await first(env, `SELECT (SELECT COUNT(*) FROM accounts) accounts, (SELECT COUNT(*) FROM messages WHERE status = 'sent') sent, (SELECT COUNT(*) FROM messages WHERE status = 'queued') queued,
       (SELECT COALESCE(SUM(amount_cents),0) FROM payments WHERE status = 'paid') revenue, (SELECT COALESCE(SUM(owed_cents),0) FROM accounts) owed`),
-      ready: { number: !!(await settings(env)).sms_number, sending: !!env.SMS_API_KEY, webhook: !!env.SMS_WEBHOOK_SECRET, cards: !!env.STRIPE_SECRET_KEY, email: !!env.BREVO_API_KEY } };
+      ready: { number: !!(await settings(env)).sms_number, sending: !!env.SMS_API_KEY, webhook: !!env.SMS_WEBHOOK_SECRET, ...(env.MAIN ? await env.MAIN.ready() : { cards: !!env.STRIPE_SECRET_KEY, email: !!env.BREVO_API_KEY }) } };
   }
   if (path === '/admin/settings' && method === 'GET') return { settings: await settings(env) };
   if (path === '/admin/settings') {

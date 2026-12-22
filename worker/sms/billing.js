@@ -1,20 +1,29 @@
 // Cards, payments, credits. Card numbers only ever go into Stripe's own fields; we keep the Stripe customer id.
 import { fail, id, all, first, run, stmt, settings, money, email } from './lib.js';
 
+// In production the main site's Worker makes the call with its Stripe key (env.MAIN); tests call Stripe directly.
 export async function stripe(env, path, params, idem) {
-  if (!env.STRIPE_SECRET_KEY) throw fail('Card payments are not set up yet.', 503);
   const form = new URLSearchParams();
   const add = (v, key) => { if (v == null) return; if (typeof v === 'object') for (const [k, x] of Object.entries(v)) add(x, `${key}[${k}]`); else form.append(key, String(v)); };
   if (params) for (const [k, v] of Object.entries(params)) add(v, k);
-  const res = await fetch('https://api.stripe.com/v1' + path, {
-    method: params ? 'POST' : 'GET',
-    headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, ...(params ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}), ...(idem ? { 'Idempotency-Key': idem } : {}) },
-    body: params ? form.toString() : undefined,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(fail(data.error?.message || `Stripe error ${res.status}`, 402), { declined: res.status < 500 && res.status !== 429, pi: data.error?.payment_intent });
+  let status, data;
+  if (env.MAIN) ({ status, data } = await env.MAIN.stripe(path, params ? form.toString() : null, idem || null));
+  else {
+    if (!env.STRIPE_SECRET_KEY) throw fail('Card payments are not set up yet.', 503);
+    const res = await fetch('https://api.stripe.com/v1' + path, {
+      method: params ? 'POST' : 'GET',
+      headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, ...(params ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}), ...(idem ? { 'Idempotency-Key': idem } : {}) },
+      body: params ? form.toString() : undefined,
+    });
+    status = res.status; data = await res.json().catch(() => ({}));
+  }
+  if (status === 503) throw fail(data.error?.message || 'Card payments are unavailable.', 503);
+  if (status >= 300) throw Object.assign(fail(data.error?.message || `Stripe error ${status}`, 402), { declined: status < 500 && status !== 429, pi: data.error?.payment_intent });
   return data;
 }
+
+// The publishable key: the one saved in the main admin under Billing -> Settings.
+const publishableKey = async (env, s) => (env.MAIN ? env.MAIN.stripePk() : s.stripe_pk);
 
 async function customerId(env, a) {
   if (a.stripe_customer) return a.stripe_customer;
@@ -24,17 +33,17 @@ async function customerId(env, a) {
   return c.id;
 }
 export async function listCards(env, a) {
-  if (!a.stripe_customer || !env.STRIPE_SECRET_KEY) return [];
+  if (!a.stripe_customer) return [];
   const r = await stripe(env, `/customers/${a.stripe_customer}/payment_methods?type=card&limit=20`);
   const cards = (r.data || []).map((p) => ({ id: p.id, brand: p.card.brand, last4: p.card.last4, exp: `${p.card.exp_month}/${String(p.card.exp_year).slice(-2)}`, default: p.id === a.default_pm }));
   if (cards.length && !cards.some((c) => c.default)) { cards[0].default = true; a.default_pm = cards[0].id; await run(env, 'UPDATE accounts SET default_pm = ? WHERE id = ?', cards[0].id, a.id); }
   return cards;
 }
 export async function setupIntent(env, a) {
-  const s = await settings(env);
-  if (!s.stripe_pk) throw fail('Card payments are not set up yet.', 503);
+  const pk = await publishableKey(env, await settings(env));
+  if (!pk) throw fail('Card payments are not set up yet.', 503);
   const si = await stripe(env, '/setup_intents', { customer: await customerId(env, a), payment_method_types: ['card'], usage: 'off_session' });
-  return { client_secret: si.client_secret, pk: s.stripe_pk };
+  return { client_secret: si.client_secret, pk };
 }
 async function ownCard(env, a, pm) {
   const card = (await listCards(env, a)).find((c) => c.id === pm);
