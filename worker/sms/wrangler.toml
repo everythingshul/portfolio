@@ -14,7 +14,7 @@ SMS_API_BASE = "https://simplesenderapi.com"
 [[d1_databases]]
 binding = "DB"
 database_name = "everythingshul-sms"
-database_id = "REPLACE_BY_DEPLOY"
+database_id = "5124cb04-00a7-40c4-aa17-af74504b10ff"
 
 # One Durable Object runs the send queue, scheduled texts and renewals (SQLite class = allowed on the free plan, no cron needed).
 [[durable_objects.bindings]]
