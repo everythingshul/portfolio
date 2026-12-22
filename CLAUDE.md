@@ -219,6 +219,11 @@ and footer.
    prefix + counter padded to `invoice_pad` digits (production uses prefix "" and 7 digits, e.g. 0003114, continuing the Wix numbering).
    Setting `biz_legal` (default "SHAKO TECH LLC", Billing -> Settings, blank = none) is a small company line under the logo on the invoice/quote document,
    the invoice PDF and every email the chat Worker sends (the shared header has a `<!--legal-->` mark that mail.js fills in when the email is sent).
+   **Charging cards yourself and cards on file** (admin/cards.js, worker/chat/billing-cards.js): invoice page -> "Charge a card" (draft or sent invoices, full or partial
+   amount), customer page -> "Cards on file", Payments -> Take a payment -> "Charge a card now". Card numbers are typed only into Stripe's Payment Element (never our
+   inputs or Worker); saved cards live in Stripe (customer id kept in `customers.stripe_customer_id`, billing-migrate-4.sql) and the list is read live. New card:
+   POST card/intent -> Stripe.js confirm -> POST card/confirm; saved card: POST card/charge (off-session; if the bank wants approval it is cancelled and the admin is told
+   to send the link). Paying a draft (card or recorded payment) marks it sent without emailing. Receipts can be switched off per charge (`no_receipt` metadata).
    Exports (customers, invoices, payments, analytics) are real .xlsx files built by worker/chat/xlsx.js (no libraries) so Hebrew and other
    languages open correctly; never switch them back to CSV. Imports still read CSV (that is what Wix exports).
 

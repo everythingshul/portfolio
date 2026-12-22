@@ -156,7 +156,7 @@ export async function recordIntent(env, pi, when) {
   if (!invoiceId || pi.status !== 'succeeded') return null;
   const amount = pi.amount_received || pi.amount;
   const res = await addPayment(env, { invoice_id: invoiceId, amount_cents: amount, method: 'stripe', ref: pi.id, stripe_ref: 'pi:' + pi.id, received_at: when || Date.now() });
-  if (res) await afterPayment(env, invoiceId, amount, res.becamePaid);
+  if (res) await afterPayment(env, invoiceId, amount, res.becamePaid, { noReceipt: !!(pi.metadata && pi.metadata.no_receipt) });
   return res;
 }
 
@@ -224,12 +224,12 @@ async function verifyStripe(raw, header, secret) {
   return sigs.some((sig) => sig.length === mac.length && [...sig].reduce((a, ch, idx) => a | (ch.charCodeAt(0) ^ mac.charCodeAt(idx)), 0) === 0);
 }
 
-async function afterPayment(env, invoiceId, paid, becamePaid) {
+async function afterPayment(env, invoiceId, paid, becamePaid, opts) {
   const d = await getInvoice(env, invoiceId);
   const s = await getSettings(env);
   const link = payLink(env, d.invoice);
   const jobs = [];
-  if (d.customer.email) jobs.push(brevo(env, { to: [{ email: d.customer.email, name: d.customer.name }], replyTo: { email: s.biz_email, name: s.biz_name },
+  if (d.customer.email && !(opts && opts.noReceipt)) jobs.push(brevo(env, { to: [{ email: d.customer.email, name: d.customer.name }], replyTo: { email: s.biz_email, name: s.biz_name },
     subject: `Payment received for invoice ${d.invoice.number}`, htmlContent: receiptEmail(d, s, paid, link, env.SITE_URL) }));
   jobs.push(brevo(env, { to: [{ email: env.ADMIN_EMAIL }], subject: `${money(paid, d.invoice.currency)} received from ${d.customer.org || d.customer.name}`,
     htmlContent: paymentNotice(d, paid, adminLink(env, d.invoice), env.SITE_URL, becamePaid) }));

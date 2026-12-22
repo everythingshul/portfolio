@@ -150,9 +150,9 @@
     const a = [];
     const btn = (key, label, cls) => `<button class="small-btn ${cls || ''} block" data-a="${key}">${label}</button>`;
     if (!q) {
-      if (i.status === 'draft') a.push(btn('send', 'Send invoice', 'primary'), btn('edit', 'Edit'));
+      if (i.status === 'draft') a.push(btn('send', 'Send invoice', 'primary'), btn('card', 'Charge a card'), btn('pay', 'Record a payment'), btn('edit', 'Edit'));
       else if (i.status === 'void') a.push(btn('reopen', 'Reopen'));
-      else { if (i.balance > 0) a.push(btn('pay', 'Record a payment', 'primary')); else a.push(btn('pay', 'Record payment or refund')); a.push(btn('edit', 'Edit')); if (i.balance > 0) a.push(btn('remind', 'Send reminder'), btn('send', 'Resend invoice')); }
+      else { if (i.balance > 0) a.push(btn('card', 'Charge a card', 'primary'), btn('pay', 'Record a payment')); else a.push(btn('pay', 'Record payment or refund')); a.push(btn('edit', 'Edit')); if (i.balance > 0) a.push(btn('remind', 'Send reminder'), btn('send', 'Resend invoice')); }
     } else {
       if (i.status === 'draft') a.push(btn('send', 'Send quote', 'primary'), btn('edit', 'Edit'));
       if (i.status === 'sent') a.push(btn('convert', 'Turn into an invoice', 'primary'), btn('send', 'Resend quote'), btn('accept', 'Mark accepted'), btn('decline', 'Mark declined'), btn('edit', 'Edit'));
@@ -167,7 +167,7 @@
       <div id="lblbar" class="lblbar no-print"></div>
       <div class="split inv-split"><div class="main"><div class="docwrap">${Doc.render(docData(d, s))}</div></div>
       <aside class="side no-print"><section class="acard"><h3>Actions</h3><div class="actions-col">${a.join('')}</div></section>
-        ${!q && i.status !== 'draft' && i.status !== 'void' ? `<section class="acard"><h3>Payments</h3>${d.payments.length ? d.payments.map((p) => { const back = d.payments.filter((x) => x.method === 'stripe_refund' && x.ref && x.ref === p.ref).reduce((a, x) => a - x.amount_cents, 0); const left = p.amount_cents - back; return `<div class="line"><span>${esc(U.fmtDay(p.received_at))} · ${esc(methodName(p.method))}${p.ref && p.method !== 'stripe' && p.method !== 'stripe_refund' ? ` <small>${esc(p.ref)}</small>` : ''}</span><span class="pr"><strong>${esc(money(p.amount_cents, i.currency))}</strong>${p.method === 'stripe' && left > 0 ? `<button class="small-btn" data-refund="${esc(p.id)}" data-left="${left}" title="Send money back to the customer's card">Refund</button>` : ''}${p.method === 'stripe' || p.method === 'stripe_refund' ? '' : `<button class="x" data-delpay="${esc(p.id)}" aria-label="Remove payment" title="Remove this payment record">×</button>`}</span></div>`; }).join('') : '<div class="subtle">No payments yet.</div>'}
+        ${!q && i.status !== 'void' && (i.status !== 'draft' || d.payments.length) ? `<section class="acard"><h3>Payments</h3>${d.payments.length ? d.payments.map((p) => { const back = d.payments.filter((x) => x.method === 'stripe_refund' && x.ref && x.ref === p.ref).reduce((a, x) => a - x.amount_cents, 0); const left = p.amount_cents - back; return `<div class="line"><span>${esc(U.fmtDay(p.received_at))} · ${esc(methodName(p.method))}${p.ref && p.method !== 'stripe' && p.method !== 'stripe_refund' ? ` <small>${esc(p.ref)}</small>` : ''}</span><span class="pr"><strong>${esc(money(p.amount_cents, i.currency))}</strong>${p.method === 'stripe' && left > 0 ? `<button class="small-btn" data-refund="${esc(p.id)}" data-left="${left}" title="Send money back to the customer's card">Refund</button>` : ''}${p.method === 'stripe' || p.method === 'stripe_refund' ? '' : `<button class="x" data-delpay="${esc(p.id)}" aria-label="Remove payment" title="Remove this payment record">×</button>`}</span></div>`; }).join('') : '<div class="subtle">No payments yet.</div>'}
           <label class="check pad"><input type="checkbox" id="autorem" ${i.auto_remind ? 'checked' : ''}> Send automatic reminders</label></section>` : ''}
         ${!q && i.status !== 'void' ? `<section class="acard"><h3>Online payment</h3><label class="check pad"><input type="checkbox" id="onlinepay" ${i.online_pay === 0 ? '' : 'checked'}> The customer can pay this invoice online (card or bank, through Stripe)</label><p class="anote">${i.online_pay === 0 ? 'Online payment is off for this invoice: the customer sees it but there is no Pay button. Record checks or cash yourself.' : 'Turn this off for an invoice that should be paid another way.'}</p></section>` : ''}
         <section class="acard"><h3>History</h3>${d.activity.length ? `<ul class="timeline">${d.activity.map((x) => `<li><time>${esc(U.fmtTime(x.ts))}</time><span>${esc(x.text)}</span></li>`).join('')}</ul>` : '<div class="subtle">Nothing yet.</div>'}</section></aside></div>`;
@@ -178,6 +178,7 @@
       send: () => sendFlow(d, () => openInvoice(id)),
       remind: async () => { if (await U.ask('Send a reminder?', `Email ${c.email || 'the customer'} a reminder that ${i.number} has ${money(i.balance, i.currency)} due.`, 'Send reminder')) { try { await api('/admin/b/invoice/remind', { method: 'POST', body: { id } }); toast('Reminder sent'); openInvoice(id); } catch (e) { toast(e.message); } } },
       pay: () => paymentForm(d, () => openInvoice(id)),
+      card: () => window.ESCards.charge(id, (stay) => { if (!stay) openInvoice(id); }),
       copy: async () => { try { await navigator.clipboard.writeText(payUrl(i)); toast('Link copied'); } catch (e) { prompt('Copy this link:', payUrl(i)); } },
       print: () => window.print(),
       dup: async () => { const r = await api('/admin/b/invoice/duplicate', { method: 'POST', body: { id } }); toast('Duplicated as a draft'); openInvoice(r.id); },

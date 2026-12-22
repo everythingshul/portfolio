@@ -273,12 +273,12 @@ export async function quickPayment(env, b) {
   const cents = Math.round(Number(b.amount_cents));
   if (!Number.isFinite(cents) || cents < 100 || cents > 100_000_000) throw fail('Enter an amount of at least $1.00.');
   const desc = line1(b.description, 200) || 'Payment';
-  const mode = ['link', 'received'].includes(b.mode) ? b.mode : 'link';
+  const mode = ['link', 'received', 'card'].includes(b.mode) ? b.mode : 'link';
   let customerId = b.customer_id || null;
   if (!customerId) {
     const name = line1(b.name, 160);
     if (!name) throw fail('Pick a customer or type a name.');
-    if (mode !== 'received' && !b.email) throw fail('Add an email address so the payment link can be sent.');
+    if (mode === 'link' && !b.email) throw fail('Add an email address so the payment link can be sent.');
     customerId = await saveCustomer(env, { name, org: b.org || '', email: b.email || '', phone: b.phone || '', source: 'manual', status: 'active' });
   }
   const c = await one(env, 'SELECT * FROM customers WHERE id = ?', customerId); if (!c) throw fail('Customer not found.');
@@ -292,6 +292,10 @@ export async function quickPayment(env, b) {
     const r = await addPayment(env, { invoice_id: id, amount_cents: cents, method, ref: line1(b.reference, 120), note: 'Payment taken in person', received_at: now });
     out.paid = true;
     if (b.send_receipt_email && c.email && r) { try { await afterPayment(env, id, cents, r.becamePaid); } catch (e) { out.receiptError = e.message; } }
+  } else if (mode === 'card') {
+    // the card is typed in right after, from the admin page (billing-cards.js); the invoice is open (not emailed) until it is paid
+    await run(env, `UPDATE invoices SET status = 'sent', sent_at = ?, updated = ? WHERE id = ?`, now, now, id);
+    out.card = true;
   } else {
     const inv = await one(env, 'SELECT * FROM invoices WHERE id = ?', id);
     if (b.send_email && c.email) await sendInvoice(env, id);
