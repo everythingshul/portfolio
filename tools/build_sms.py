@@ -18,9 +18,9 @@ def page(path, title, desc, body, scripts=''):
 </head>
 <body>
 
-{rooted(build.NAV).replace('logo-light.png', 'logo.png')}
+{rooted(build.NAV)}
 {body}
-{rooted(build.footer()).replace('logo-light.png', 'logo.png')}
+{rooted(build.footer())}
 {scripts}<script src="/js/main.js"></script>
 </body>
 </html>
