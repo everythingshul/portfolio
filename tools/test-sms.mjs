@@ -178,6 +178,12 @@ for (const p of ['8455550901', '8455550902']) await api('/trusted/add', { phone:
 await api('/trusted/add', { phone: '8455550903' }, token, 400);
 await api('/trusted/remove', { phone: boss }, token);
 assert.equal((await api('/me', null, token)).trusted.length, 2);
+// anyone at all can text in: strangers, short codes and numbers abroad are all kept, and only US/Canada get replies
+const kept = () => one('SELECT COUNT(*) c FROM inbound').c;
+const had = kept(); world.texts.length = 0;
+await incoming('2125550444', 'who is this'); await incoming('72345', 'your code'); await incoming('+972501234567', 'STOP');
+assert.equal(kept(), had + 3); assert.equal(world.texts.length, 0);
+
 console.log('quoted', quoted, groupCount, 'groups');
 
 console.log('All texting tests passed.');

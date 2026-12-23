@@ -158,10 +158,11 @@ export async function webhook(env, request) {
   const m = { from: low.from || low.fromnumber || low.sender, to: low.to || low.tonumber, body: low.body ?? low.message ?? low.text, messageSid: low.messagesid || low.sid || low.id, mediaUrl: low.mediaurl, isVoiceNote: low.isvoicenote };
   // Field names only, with digits hidden: enough to see a format problem, without keeping anyone's message.
   const shape = `fields: ${Object.keys(inner).join(', ').slice(0, 200) || 'none'}; from looks like "${String(m.from ?? '').replace(/\d/g, '#').slice(0, 30)}"`;
-  const from = phone10(m.from), body = clean(m.body, 1600);
+  // Every text is kept, whoever sends it. Replies and commands are only for US and Canada numbers; others (short codes, abroad) are just recorded.
+  const us = phone10(m.from), from = us || oneLine(m.from, 30), body = clean(m.body, 1600);
   const ours = (await settings(env)).sms_number;
   // Only texts to our number count (the provider account may have others).
-  if (!from || from === ours || (ours && phone10(m.to) && phone10(m.to) !== ours)) { await hookNote(env, !from ? `Ignored: no US or Canada sender number (${shape})` : 'Ignored: it was not sent to your texting number'); return { ok: true }; }
+  if (!from || from === ours || (ours && phone10(m.to) && phone10(m.to) !== ours)) { await hookNote(env, !from ? `Ignored: it had no sender (${shape})` : 'Ignored: it was not sent to your texting number'); return { ok: true }; }
   await hookNote(env, 'Received');
   const sid = oneLine(m.messageSid, 100) || id();
   const ins = await run(env, 'INSERT OR IGNORE INTO inbound (sid, from_phone, to_phone, body, media_url, at) VALUES (?,?,?,?,?,?)', sid, from, oneLine(m.to, 20), body, oneLine(Array.isArray(m.mediaUrl) ? m.mediaUrl.join(' ') : m.mediaUrl, 1000), Date.now());
@@ -170,7 +171,7 @@ export async function webhook(env, request) {
   const recent = (await first(env, 'SELECT COUNT(*) c FROM inbound WHERE from_phone = ? AND at > ?', from, Date.now() - 36e5)).c;
   const most = (await first(env, 'SELECT 1 x FROM trusted WHERE phone = ?', from)) ? 60 : 10;
   const media = (Array.isArray(m.mediaUrl) ? m.mediaUrl : [m.mediaUrl]).find((u) => /^https:\/\//.test(u || '')) || '';
-  const action = recent > most && !STOP.includes(body.trim().toUpperCase()) ? '' : await handleText(env, from, body, oneLine(media, 1000), !!m.isVoiceNote);
+  const action = !us || recent > most && !STOP.includes(body.trim().toUpperCase()) ? '' : await handleText(env, from, body, oneLine(media, 1000), !!m.isVoiceNote);
   if (action) await run(env, 'UPDATE inbound SET action = ? WHERE sid = ?', action, sid);
   return { ok: true };
 }
