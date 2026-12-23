@@ -150,11 +150,18 @@ export async function webhook(env, request) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.SMS_WEBHOOK_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(raw));
   if (!safeEqual(got.toLowerCase(), hex(mac)) && !safeEqual(got, btoa(String.fromCharCode(...new Uint8Array(mac))))) { await hookNote(env, got ? 'Refused: the signing secret does not match' : 'Refused: it came without a signature'); throw fail('Bad signature', 401); }
-  const m = JSON.parse(raw);
+  // The fields may come as JSON or as a form, in any letter case, and possibly wrapped in "data".
+  let sentIn;
+  try { sentIn = JSON.parse(raw); } catch { sentIn = Object.fromEntries(new URLSearchParams(raw)); }
+  const inner = sentIn?.data || sentIn?.Data || sentIn?.payload || sentIn || {};
+  const low = Object.fromEntries(Object.entries(inner).map(([k, v]) => [k.toLowerCase(), v]));
+  const m = { from: low.from || low.fromnumber || low.sender, to: low.to || low.tonumber, body: low.body ?? low.message ?? low.text, messageSid: low.messagesid || low.sid || low.id, mediaUrl: low.mediaurl, isVoiceNote: low.isvoicenote };
+  // Field names only, with digits hidden: enough to see a format problem, without keeping anyone's message.
+  const shape = `fields: ${Object.keys(inner).join(', ').slice(0, 200) || 'none'}; from looks like "${String(m.from ?? '').replace(/\d/g, '#').slice(0, 30)}"`;
   const from = phone10(m.from), body = clean(m.body, 1600);
   const ours = (await settings(env)).sms_number;
   // Only texts to our number count (the provider account may have others).
-  if (!from || from === ours || (ours && phone10(m.to) && phone10(m.to) !== ours)) { await hookNote(env, !from ? 'Ignored: no US or Canada sender number' : 'Ignored: it was not sent to your texting number'); return { ok: true }; }
+  if (!from || from === ours || (ours && phone10(m.to) && phone10(m.to) !== ours)) { await hookNote(env, !from ? `Ignored: no US or Canada sender number (${shape})` : 'Ignored: it was not sent to your texting number'); return { ok: true }; }
   await hookNote(env, 'Received');
   const sid = oneLine(m.messageSid, 100) || id();
   const ins = await run(env, 'INSERT OR IGNORE INTO inbound (sid, from_phone, to_phone, body, media_url, at) VALUES (?,?,?,?,?,?)', sid, from, oneLine(m.to, 20), body, oneLine(Array.isArray(m.mediaUrl) ? m.mediaUrl.join(' ') : m.mediaUrl, 1000), Date.now());
