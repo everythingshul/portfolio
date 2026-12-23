@@ -1,6 +1,7 @@
 (() => {
   const { esc, money, num, date, api, toast } = window.ES;
   const app = document.getElementById('app'), nav = document.getElementById('nav');
+  let seq = 0;   // the page being shown; a slow load never paints over a newer one
   const KEY = 'es_sms_token';
   let token = localStorage.getItem(KEY) || '', me = null;
 
@@ -31,11 +32,58 @@
     return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
   }
 
+  /* ---------- little pieces ---------- */
+  const ICONS = {
+    send: '<path d="M22 2 11 13M22 2l-7 20-4-9-9-4Z"/>',
+    groups: '<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M18 14a7 7 0 0 1 4 7"/>',
+    contacts: '<path d="M6 3h13v18H6zM3 7h3M3 12h3M3 17h3"/><circle cx="12.5" cy="10" r="2.5"/><path d="M9 17a3.5 3.5 0 0 1 7 0"/>',
+    history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/>',
+    billing: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>',
+    account: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
+  };
+  const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
+  const fmt = (p) => String(p).replace(/^(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3');
+  const phone10 = (v) => { let d = String(v).replace(/\D/g, ''); if (d.length === 11 && d[0] === '1') d = d.slice(1); return /^[2-9]\d{2}[2-9]\d{6}$/.test(d) ? d : ''; };
+  const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many || one + 's'}`;
+  const fullName = (c) => [c.first, c.last].filter(Boolean).join(' ');
+
+  // Same rule as worker/sms/lib.js measure(): change both together.
+  const GSM = '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà';
+  const GSM2 = '^{}\\[~]|€';
+  function measure(text) {
+    let n = 0, unicode = false;
+    for (const c of text) { if (GSM.includes(c)) n += 1; else if (GSM2.includes(c)) n += 2; else { unicode = true; break; } }
+    const length = unicode ? text.length : n, per = unicode ? me.pricing.uni : me.pricing.gsm;
+    return { unicode, length, per, parts: Math.max(1, Math.ceil(length / per)) };
+  }
+  const tidy = (v) => v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
+
+  // A dialog in the site's style, instead of the browser's plain pop-ups. Resolves to the form's values, or null.
+  function dialog({ title, body = '', ok = 'OK', danger = false, submit }) {
+    return new Promise((done) => {
+      const d = document.createElement('dialog');
+      d.innerHTML = `<form><h2>${title}</h2>${body}<p class="err" role="alert"></p><div class="actions"><button type="button" class="btn-line" data-x>Cancel</button><button type="submit" class="btn${danger ? ' danger' : ''}">${ok}</button></div></form>`;
+      let result = null;
+      d.addEventListener('close', () => { d.remove(); done(result); });
+      d.querySelector('[data-x]').onclick = () => d.close();
+      d.querySelector('form').onsubmit = async (e) => {
+        e.preventDefault();
+        const btn = d.querySelector('[type=submit]'); btn.disabled = true;
+        try { const v = vals(e.target); if (submit) await submit(v, d); result = v; d.close(); }
+        catch (x) { d.querySelector('.err').textContent = x.message; btn.disabled = false; }
+      };
+      document.body.appendChild(d); d.showModal();
+    });
+  }
+  const confirmBox = async (title, text, ok, danger) => !!(await dialog({ title, body: `<p>${text}</p>`, ok, danger }));
+
   /* ---------- signed out ---------- */
   function authView(view, params) {
-    nav.innerHTML = view === 'login' ? '<a class="btn-line" href="#signup">Create account</a>' : '<a class="btn-line" href="#login">Sign in</a>';
+    nav.innerHTML = view === 'login' ? '<a class="btn-line sm" href="#signup">Create account</a>' : '<a class="btn-line sm" href="#login">Sign in</a>';
     const views = {
-      signup: ['Create your account', field('name', 'Your name', 'text', 'required autocomplete="name"') + field('org', 'Organization or business name (shown on every text)', 'text', 'required maxlength="40" autocomplete="organization"') +
+      signup: ['Create your account', field('name', 'Your name', 'text', 'required autocomplete="name"') + field('org', 'Organization or business name (shown on every text)', 'text', 'required maxlength="40" autocomplete="organization" dir="auto"') +
         field('email', 'Email', 'email', 'required autocomplete="email"') + field('phone', 'Phone', 'tel', 'required autocomplete="tel"') + field('password', 'Password', 'password', 'required minlength="8" autocomplete="new-password"') +
         '<label class="check"><input type="checkbox" name="accept" required /><span>I agree to the <a href="../terms.html" target="_blank">terms</a> and <a href="../privacy.html" target="_blank">privacy policy</a>, including that payments are non-refundable.</span></label>', 'Create account'],
       login: ['Sign in', field('email', 'Email', 'email', 'required autocomplete="email"') + field('password', 'Password', 'password', 'required autocomplete="current-password"'), 'Sign in'],
@@ -43,7 +91,8 @@
       reset: ['Choose a new password', field('email', 'Email', 'email', `required readonly value="${esc(params.get('email') || '')}"`) + field('password', 'New password', 'password', 'required minlength="8" autocomplete="new-password"'), 'Save password'],
     };
     const [title, fields, button] = views[view];
-    app.innerHTML = `<div class="narrow"><h1>${title}</h1><form>${fields}<button class="btn" type="submit">${button}</button></form>${view === 'login' ? '<p style="margin-top:18px"><a href="#forgot">Forgot your password?</a></p>' : ''}</div>`;
+    app.className = 'app auth';
+    app.innerHTML = `<div class="panel"><h1>${title}</h1><form>${fields}<button class="btn wide" type="submit">${button}</button></form>${view === 'login' ? '<p class="center"><a href="#forgot">Forgot your password?</a></p>' : ''}</div>`;
     on('form', 'submit', async (f) => {
       const v = vals(f);
       if (v.password) v.password = await stretch(v.password, v.email);
@@ -56,151 +105,318 @@
 
   /* ---------- signed in ---------- */
   const TABS = [['send', 'Send'], ['groups', 'Groups'], ['contacts', 'Contacts'], ['history', 'History'], ['billing', 'Billing'], ['account', 'Account']];
+  const credits = () => me.account.monthly + me.account.purchased;
+  function header() {
+    nav.innerHTML = `<a class="balance" href="#billing"><b>${num(credits())}</b> credits</a><button class="btn-line sm" id="out">Sign out</button>`;
+    document.getElementById('out').onclick = async () => { try { await call('/logout', {}); } catch { /* signed out anyway */ } setToken(''); draft = blank(); location.hash = 'login'; };
+  }
   function frame(tab, html) {
     const a = me.account;
     const note = a.status !== 'active' ? '<div class="note bad">Your account is suspended. Please contact us.</div>'
-      : !a.verified ? '<div class="note">Confirm your email to start sending. <button class="mini" id="resend">Send the email again</button></div>'
-        : a.sub_status === 'past_due' ? '<div class="note bad">We could not charge your card for your monthly plan. Please update it under Billing.</div>' : '';
-    app.innerHTML = `<div class="tabs">${TABS.map(([k, l]) => `<a href="#${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</div>${note}${html}`;
+      : !a.verified ? '<div class="note">Confirm your email to start sending. <button class="btn-line sm" id="resend">Send the email again</button></div>'
+        : a.sub_status === 'past_due' ? '<div class="note bad">We could not charge your card for your monthly plan. <a href="#billing">Update your card</a></div>' : '';
+    app.className = 'app shell';
+    app.innerHTML = `<nav class="side" aria-label="Portal">${TABS.map(([k, l]) => `<a href="#${k}"${k === tab ? ' class="on" aria-current="page"' : ''}>${icon(k)}<span>${l}</span></a>`).join('')}</nav><div class="page">${note}${html}</div>`;
     on('#resend', 'click', async () => { await call('/resend', {}); toast('Email sent.'); });
   }
-  const stats = (list) => `<div class="stats">${list.map(([v, l]) => `<div class="stat"><b>${v}</b>${l}</div>`).join('')}</div>`;
-  const balance = () => { const a = me.account; return stats([[num(a.monthly + a.purchased), 'credits available'], [num(me.counts.sent), 'texts sent'], [num(me.counts.contacts), 'contacts'], ...(a.payg || a.owed ? [[money(a.owed), 'pay-as-you-go balance']] : [])]); };
-  const table = (head, rows, empty) => rows.length ? `<div class="scroll"><table><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : `<p>${empty}</p>`;
+  const title = (text, sub, actions = '') => `<div class="title"><div><h1>${text}</h1>${sub ? `<p>${sub}</p>` : ''}</div><div class="actions">${actions}</div></div>`;
+  const stats = (list) => `<div class="stats">${list.map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join('')}</div>`;
+  const empty = (head, text, action = '') => `<div class="panel empty"><h2>${head}</h2><p>${text}</p>${action}</div>`;
+  const table = (head, rows, none) => rows.length ? `<div class="scroll"><table><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : `<p class="fine">${none}</p>`;
   const groupOptions = (groups, first) => `<option value="">${first}</option>` + groups.map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
+
+  // What is being written. Kept while you move around the portal, cleared once sent.
+  const blank = () => ({ to: '', groups: new Set(), numbers: new Map(), body: '', image: '', imageName: '', later: false, when: '', consent: false });
+  let draft = blank();
 
   const views = {
     async send() {
-      const { groups } = await call('/groups');
-      frame('send', `${balance()}<h1>Send a message</h1>${groups.length ? '' : '<div class="note">First <a href="#groups">make a group</a> and <a href="#contacts">add contacts</a>.</div>'}
-        <form id="compose"><label>To</label>${groups.map((g) => `<label class="check"><input type="checkbox" name="g" value="${g.id}" /><span>${esc(g.name)} (${num(g.members)})</span></label>`).join('')}
-        <label for="body">Message</label><textarea id="body" maxlength="1200" required></textarea><p class="fine">Starts with “${esc(me.account.org)}: ”</p>
-        <label for="pic">Picture (optional)</label><input id="pic" type="file" accept="image/jpeg,image/png,image/gif" />
-        <label for="when">Schedule for later (optional, your local time)</label><input id="when" type="datetime-local" />
-        <div class="note" id="count" style="margin-top:18px">Choose a group and write a message.</div><button class="btn" type="submit">Send</button></form>`);
-      let image = '', info = null, timer, seq = 0;
-      const data = () => ({ groups: [...app.querySelectorAll('input[name=g]:checked')].map((x) => x.value), body: $('#body').value, image_url: image });
-      const recount = () => { clearTimeout(timer); info = null; timer = setTimeout(guard(async () => {
-        const n = ++seq, d = await call('/compose', data());
-        if (n !== seq || !$('#count')) return;
-        info = d;
-        const have = me.account.monthly + me.account.purchased;
-        $('#count').innerHTML = `<b>${num(d.recipients)}</b> people × ${d.each} credit${d.each === 1 ? '' : 's'} = <b>${num(d.total)}</b> credits. You have ${num(have)}.${d.total > have ? (me.account.payg ? ` The other ${num(d.total - have)} will be billed pay as you go (${money((d.total - have) * me.pricing.rate)}).` : ' <a href="#billing">Get more credits</a>.') : ''}<br><span class="fine">${d.length} characters${image ? ', picture message' : `, ${d.parts} text part${d.parts === 1 ? '' : 's'}`}</span>`;
-      }), 350); };
-      on('#body', 'input', recount); on('input[name=g]', 'change', recount);
+      const n = seq, { groups } = await call('/groups');
+      if (n !== seq) return;
+      draft.groups = new Set([...draft.groups].filter((id) => groups.some((g) => g.id === id)));
+      const tab = () => draft.to || (groups.length ? 'groups' : 'people');   // until one is picked
+      frame('send', `${title('Send a message', `Reach one person, a few, or whole groups.`)}
+        <form id="compose" class="compose"><div class="composer">
+          <section class="panel"><h2><i>1</i>Who gets it</h2>
+            <div class="seg" role="tablist"><button type="button" data-to="groups">Groups</button><button type="button" data-to="people">Single numbers</button></div>
+            <div data-pane="groups">${groups.length ? `<div class="picks">${groups.map((g) => `<label class="pickrow"><input type="checkbox" name="g" value="${g.id}"${draft.groups.has(g.id) ? ' checked' : ''} /><span dir="auto">${esc(g.name)}</span><small>${plural(g.members, 'person', 'people')}</small></label>`).join('')}</div>` : '<p class="fine">You have no groups yet. <a href="#groups">Make one</a>, or send to single numbers.</p>'}</div>
+            <div data-pane="people">
+              <label for="num">Type a number or a contact’s name, then press Enter. You can paste a whole list.</label>
+              <div class="chips" id="chips"></div>
+              <div class="addline"><input id="num" autocomplete="off" placeholder="(845) 555-0100" /><button type="button" class="btn-line" id="addnum">Add</button></div>
+              <div class="suggest" id="suggest" hidden></div>
+              <label class="check" id="consentline"><input type="checkbox" id="consent"${draft.consent ? ' checked' : ''} /><span>These people agreed to get text messages from me.</span></label>
+            </div>
+          </section>
+          <section class="panel"><h2><i>2</i>Your message</h2>
+            <textarea id="body" dir="auto" maxlength="1200" aria-label="Message" placeholder="Write your message…">${esc(draft.body)}</textarea>
+            <div class="meter" aria-live="polite"><span id="m-left"></span><span id="m-right"></span></div>
+            <div class="bar"><i id="m-bar"></i></div>
+            <p class="fine" id="m-rule"></p>
+            <div class="row"><label class="btn-line sm filebtn">${icon('image')}<span id="picname">${draft.image ? esc(draft.imageName) : 'Add a picture'}</span><input id="pic" type="file" accept="image/jpeg,image/png,image/gif" /></label><button type="button" class="btn-ghost sm" id="nopic"${draft.image ? '' : ' hidden'}>Remove picture</button></div>
+          </section>
+          <section class="panel"><h2><i>3</i>When</h2>
+            <div class="seg"><button type="button" data-when="now">Send now</button><button type="button" data-when="later">Schedule</button></div>
+            <div id="whenbox"><label for="when">Date and time (your local time)</label><input id="when" type="datetime-local" value="${esc(draft.when)}" /></div>
+          </section>
+        </div>
+        <aside class="review">
+          <div class="phone"><p class="fine">Preview</p><div class="bubble" dir="auto" id="preview"></div></div>
+          <dl class="cost"><div><dt>People</dt><dd id="c-people">0</dd></div><div><dt>Credits each</dt><dd id="c-each">1</dd></div><div class="total"><dt>Total credits</dt><dd id="c-total">0</dd></div><div><dt id="c-afterlabel">Left after sending</dt><dd id="c-after">${num(credits())}</dd></div></dl>
+          <p class="fine" id="c-note"></p>
+          <button class="btn wide big" type="submit" id="go">Send</button>
+        </aside></form>`);
+
+      let people = 0, counting = false, stopped = 0, timer, ticket = 0, uploading = false;
+      const each = () => measure(`${me.account.org}: ${tidy(draft.body)}`).parts + (draft.image ? me.pricing.mms : 0);
+      const data = () => ({ groups: [...draft.groups], numbers: [...draft.numbers.keys()], body: draft.body, image_url: draft.image });
+      // Everything that depends on the text is worked out right here, on every keystroke.
+      function paint() {
+        if (n !== seq) return;
+        const text = `${me.account.org}: ${tidy(draft.body)}`, m = measure(text), e = each(), total = people * e, have = credits();
+        const room = m.parts * m.per - m.length;
+        $('#m-left').innerHTML = `<b>${num(m.length)}</b> characters${m.unicode ? ' (Hebrew or emoji)' : ''}`;
+        $('#m-right').innerHTML = `<b>${plural(e, 'credit')}</b> per person${people && !counting ? ` · <b>${num(total)}</b> total` : ''} · ${num(room)} left`;
+        $('#m-bar').style.width = `${Math.min(100, ((m.length - (m.parts - 1) * m.per) / m.per) * 100)}%`;
+        $('#m-rule').textContent = `${m.per} characters per credit${m.unicode ? ' because of the Hebrew or emoji' : ''}. “${me.account.org}: ” is added at the start and counts.${draft.image ? ` The picture adds ${plural(me.pricing.mms, 'credit')}.` : ''}`;
+        $('#preview').textContent = text;
+        if (draft.image) { const img = new Image(); img.src = draft.image; img.alt = 'Your picture'; $('#preview').prepend(img); }
+        $('#c-people').textContent = counting ? '…' : num(people);
+        $('#c-each').textContent = num(e);
+        $('#c-total').textContent = counting ? '…' : num(total);
+        const short = total - have, payg = me.account.payg && me.pricing.payg_enabled;
+        $('#c-afterlabel').textContent = short > 0 ? (payg ? 'Billed pay as you go' : 'Credits missing') : 'Left after sending';
+        $('#c-after').textContent = counting ? '…' : short > 0 ? (payg ? money(short * me.pricing.rate) : num(short)) : num(have - total);
+        $('#c-after').className = short > 0 && !payg ? 'warn' : '';
+        $('#c-note').innerHTML = (stopped ? `${plural(stopped, 'number has', 'numbers have')} unsubscribed and will be skipped. ` : '') + (short > 0 && !payg && !counting ? '<a href="#billing">Get more credits</a>' : '');
+        $('#go').textContent = `${draft.later ? 'Schedule' : 'Send'}${people && !counting ? ` to ${plural(people, 'person', 'people')}` : ''}`;
+        $('#go').disabled = uploading;
+        app.querySelectorAll('[data-to]').forEach((b) => b.classList.toggle('on', b.dataset.to === tab()));
+        app.querySelectorAll('[data-pane]').forEach((b) => { b.hidden = b.dataset.pane !== tab(); });
+        app.querySelectorAll('[data-when]').forEach((b) => b.classList.toggle('on', (b.dataset.when === 'later') === draft.later));
+        $('#whenbox').hidden = !draft.later;
+        $('#consentline').hidden = !draft.numbers.size;
+      }
+      // Who it reaches needs the server (duplicates and unsubscribes), so it is asked only when the choice changes.
+      function recount() {
+        clearTimeout(timer); const t = ++ticket;
+        if (!draft.groups.size && !draft.numbers.size) { people = 0; stopped = 0; counting = false; return paint(); }
+        counting = true; paint();
+        timer = setTimeout(guard(async () => {
+          const d = await call('/compose', data());
+          if (t !== ticket || n !== seq) return;
+          people = d.recipients; stopped = d.stopped; counting = false; paint();
+        }), 200);
+      }
+      function chips() {
+        $('#chips').innerHTML = [...draft.numbers].map(([p, label]) => `<span class="chip">${esc(label || fmt(p))}<button type="button" data-x="${p}" aria-label="Remove ${esc(label || fmt(p))}">×</button></span>`).join('');
+        app.querySelectorAll('[data-x]').forEach((b) => { b.onclick = () => { draft.numbers.delete(b.dataset.x); chips(); recount(); }; });
+      }
+      let found = [];
+      const hideSuggest = () => { $('#suggest').hidden = true; found = []; };
+      function addNumbers(text) {
+        const bad = [];
+        let added = 0;
+        text.split(/[\n,;]+/).flatMap((x) => (x.replace(/\D/g, '').length > 11 ? x.split(/\s+/) : [x])).map((x) => x.trim()).filter(Boolean).forEach((x) => {
+          const p = phone10(x);
+          if (p && draft.numbers.size < 1000) { if (!draft.numbers.has(p)) draft.numbers.set(p, ''); added++; } else bad.push(x);
+        });
+        if (bad.length) toast(`Not a US or Canada number: ${bad.slice(0, 3).join(', ')}${bad.length > 3 ? '…' : ''}`, true);
+        $('#num').value = bad.join(', '); hideSuggest(); chips(); if (added) recount();
+      }
+      const choose = (c) => { draft.numbers.set(c.phone, fullName(c) || ''); $('#num').value = ''; hideSuggest(); chips(); recount(); $('#num').focus(); };
+      let searching, asked = 0;
+      $('#num').addEventListener('input', () => {
+        clearTimeout(searching); const q = $('#num').value.trim(), t = ++asked;
+        if (q.length < 2 || !/\p{L}/u.test(q)) return hideSuggest();
+        searching = setTimeout(guard(async () => {
+          const d = await call(`/contacts?q=${encodeURIComponent(q)}`);
+          if (t !== asked || n !== seq) return;
+          found = d.contacts.filter((c) => !c.stopped && !draft.numbers.has(c.phone)).slice(0, 6);
+          $('#suggest').hidden = !found.length;
+          $('#suggest').innerHTML = found.map((c, i) => `<button type="button" data-i="${i}"><span dir="auto">${esc(fullName(c) || 'No name')}</span><small>${fmt(c.phone)}</small></button>`).join('');
+          app.querySelectorAll('#suggest button').forEach((b) => { b.onclick = () => choose(found[b.dataset.i]); });
+        }), 200);
+      });
+      $('#num').addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ',') return;
+        e.preventDefault();
+        if (found.length && /\p{L}/u.test($('#num').value)) choose(found[0]); else addNumbers($('#num').value);
+      });
+      $('#num').addEventListener('paste', (e) => { const t = e.clipboardData.getData('text'); if (/[\n,;]/.test(t)) { e.preventDefault(); addNumbers(t); } });
+      on('#addnum', 'click', async () => addNumbers($('#num').value));
+      on('[data-to]', 'click', async (b) => { draft.to = b.dataset.to; paint(); });
+      on('[data-when]', 'click', async (b) => { draft.later = b.dataset.when === 'later'; paint(); });
+      on('input[name=g]', 'change', async (el) => { if (el.checked) draft.groups.add(el.value); else draft.groups.delete(el.value); recount(); });
+      $('#body').addEventListener('input', (e) => { draft.body = e.target.value; paint(); });
+      $('#when').addEventListener('input', (e) => { draft.when = e.target.value; });
+      $('#consent').addEventListener('change', (e) => { draft.consent = e.target.checked; });
       on('#pic', 'change', async (el) => {
-        image = '';
-        if (el.files[0]) { const f = new FormData(); f.append('file', el.files[0]); toast('Uploading picture…'); image = (await call('/upload', f)).url; toast('Picture added.'); }
-        recount();
+        if (!el.files[0]) return;
+        const f = new FormData(); f.append('file', el.files[0]);
+        uploading = true; $('#picname').textContent = 'Uploading…'; paint();
+        try { draft.image = (await call('/upload', f)).url; draft.imageName = el.files[0].name; }
+        finally { uploading = false; if (n === seq) { $('#picname').textContent = draft.image ? draft.imageName : 'Add a picture'; $('#nopic').hidden = !draft.image; el.value = ''; paint(); } }
       });
+      on('#nopic', 'click', async () => { draft.image = ''; draft.imageName = ''; $('#picname').textContent = 'Add a picture'; $('#nopic').hidden = true; paint(); });
       on('#compose', 'submit', async () => {
-        if ($('#pic').files[0] && !image) throw new Error('The picture is not uploaded yet.');
-        const d = data(), when = $('#when').value;
-        const c = await call('/compose', d);
-        if (!c.recipients) throw new Error('Choose a group that has people in it.');
-        if (!confirm(`${when ? 'Schedule' : 'Send'} to ${num(c.recipients)} people for ${num(c.total)} credits?`)) return;
-        await call('/broadcasts/create', { ...d, send_at: when ? new Date(when).getTime() : 0 });
-        toast(when ? 'Scheduled.' : 'On its way.'); location.hash = 'history';
+        if ($('#num').value.trim()) throw new Error('Press Add for the number you typed, or clear it.');
+        if (!tidy(draft.body)) throw new Error('Write a message.');
+        if (draft.later && !draft.when) throw new Error('Choose a date and time, or pick Send now.');
+        if (draft.numbers.size && !draft.consent) throw new Error('Please tick that the people you typed in agreed to get your texts.');
+        const d = data(), c = await call('/compose', d);
+        if (!c.recipients) throw new Error('Choose a group with people in it, or add a number.');
+        const when = draft.later ? new Date(draft.when).getTime() : 0;
+        const ok = await confirmBox(draft.later ? 'Schedule this message?' : 'Send this message?', `<b>${plural(c.recipients, 'person', 'people')}</b> × ${plural(c.each, 'credit')} = <b>${plural(c.total, 'credit')}</b>${when ? `<br>${date(when)}` : ''}`, draft.later ? 'Schedule' : 'Send now');
+        if (!ok) return;
+        await call('/broadcasts/create', { ...d, consent: draft.consent, send_at: when });
+        draft = blank(); toast(when ? 'Scheduled.' : 'On its way.'); location.hash = 'history';
       });
+      chips(); recount();
     },
 
-    async groups(params) {
-      const { groups } = await call('/groups');
-      const edit = groups.find((g) => g.id === params.get('edit'));
-      frame('groups', `<h1>Groups</h1>${table(['Name', 'Shortcode', 'People', ''], groups.map((g) => `<tr><td>${esc(g.name)}</td><td>${esc(g.keyword || '—')}</td><td>${num(g.members)}</td><td><a class="mini" href="#groups?edit=${g.id}">Edit</a> <a class="mini" href="#contacts?group=${g.id}">People</a> <button class="mini" data-del="${g.id}">Delete</button></td></tr>`), 'No groups yet.')}
-        <h2>${edit ? 'Edit group' : 'New group'}</h2><form class="narrow" id="gf">${field('name', 'Group name', 'text', `required maxlength="60" value="${esc(edit?.name || '')}"`)}
-        ${field('keyword', 'Shortcode people text to join (optional)', 'text', `maxlength="20" value="${esc(edit?.keyword || '')}" style="text-transform:uppercase"`)}
-        ${field('welcome', 'Extra welcome message (optional)', 'text', `maxlength="120" value="${esc(edit?.welcome || '')}"`)}
-        <button class="btn" type="submit">${edit ? 'Save' : 'Create group'}</button></form>`);
-      on('#gf', 'submit', async (f) => { await call('/groups/save', { ...vals(f), id: edit?.id }); toast('Saved.'); if (edit) location.hash = 'groups'; else route(); });
-      on('[data-del]', 'click', async (b) => { if (!confirm('Delete this group? The contacts stay, and its shortcode is freed.')) return; await call('/groups/delete', { id: b.dataset.del }); route(); });
+    async groups() {
+      const n = seq, [{ groups }, pub] = await Promise.all([call('/groups'), api('/public')]);
+      if (n !== seq) return;
+      const number = pub.number ? fmt(pub.number) : 'our number';
+      frame('groups', `${title('Groups', 'Sort people into lists. A shortcode lets them join by text.', `<button class="btn" id="new">${icon('plus')}New group</button>`)}
+        ${groups.length ? `<div class="cards">${groups.map((g) => `<article class="panel card"><h2 dir="auto">${esc(g.name)}</h2><p class="count"><b>${num(g.members)}</b> ${g.members === 1 ? 'person' : 'people'}</p>
+          ${g.keyword ? `<p class="join">Text <b>${esc(g.keyword)}</b> to ${number}</p>` : '<p class="join none">No shortcode</p>'}
+          <div class="actions"><button class="btn sm" data-send="${g.id}">Send</button><a class="btn-line sm" href="#contacts?group=${g.id}">People</a><button class="btn-line sm" data-edit="${g.id}">Edit</button><button class="btn-ghost sm danger" data-del="${g.id}">Delete</button></div></article>`).join('')}</div>`
+          : empty('No groups yet', 'Make your first group, then add people or share its shortcode.')}`);
+      const edit = async (g) => {
+        const saved = await dialog({ title: g ? 'Edit group' : 'New group', ok: g ? 'Save' : 'Create group', submit: (v) => call('/groups/save', { ...v, id: g?.id }),
+          body: field('name', 'Group name', 'text', `required maxlength="60" dir="auto" value="${esc(g?.name || '')}"`) +
+            field('keyword', 'Shortcode people text to join (optional, letters and numbers)', 'text', `maxlength="20" value="${esc(g?.keyword || '')}" style="text-transform:uppercase"`) +
+            field('welcome', 'Extra welcome message (optional)', 'text', `maxlength="120" dir="auto" value="${esc(g?.welcome || '')}"`) });
+        if (saved) { toast('Saved.'); route(); }
+      };
+      on('#new', 'click', () => edit());
+      on('[data-edit]', 'click', (b) => edit(groups.find((g) => g.id === b.dataset.edit)));
+      on('[data-send]', 'click', async (b) => { draft.to = 'groups'; draft.groups = new Set([b.dataset.send]); location.hash = 'send'; });
+      on('[data-del]', 'click', async (b) => { if (!await confirmBox('Delete this group?', 'The contacts stay, and its shortcode is freed.', 'Delete', true)) return; await call('/groups/delete', { id: b.dataset.del }); toast('Group deleted.'); route(); });
     },
 
     async contacts(params) {
-      const group = params.get('group') || '', q = params.get('q') || '', page = Number(params.get('page') || 0);
+      const n = seq, group = params.get('group') || '', q = params.get('q') || '', page = Number(params.get('page') || 0);
       const [{ groups }, d] = await Promise.all([call('/groups'), call(`/contacts?group=${encodeURIComponent(group)}&q=${encodeURIComponent(q)}&page=${page}`)]);
+      if (n !== seq) return;
       const link = (o) => '#contacts?' + new URLSearchParams({ group, q, page, ...o });
-      frame('contacts', `<h1>Contacts</h1><form class="row" id="find"><input name="q" placeholder="Search name or number" value="${esc(q)}" /><select name="group">${groupOptions(groups, 'All contacts')}</select><button class="btn-line">Search</button></form>
-        <p>${num(d.total)} contact${d.total === 1 ? '' : 's'}</p>
-        ${table(['<input type="checkbox" id="all" aria-label="Select all" />', 'Name', 'Phone', 'Groups'], d.contacts.map((c) => `<tr><td><input type="checkbox" class="pick" value="${c.id}" aria-label="Select" /></td><td>${esc([c.first, c.last].filter(Boolean).join(' ') || '—')}</td><td>${esc(c.phone.replace(/(\d{3})(\d{3})(\d{4})/, '($1) $2-$3'))}${c.stopped ? ' <span class="fine">unsubscribed</span>' : ''}</td><td>${esc(c.groups || '—')}</td></tr>`), 'No contacts here yet.')}
-        <div class="row">${page > 0 ? `<a class="btn-line" href="${link({ page: page - 1 })}">Previous</a>` : ''}${(page + 1) * 50 < d.total ? `<a class="btn-line" href="${link({ page: page + 1 })}">Next</a>` : ''}</div>
-        ${d.contacts.length ? `<div class="row"><select id="bulk">${groupOptions(groups, 'Choose a group')}</select><button class="btn-line" id="add">Add to group</button><button class="btn-line" id="rem">Remove from group</button><button class="btn-line" id="del">Delete</button></div>` : ''}
-        <h2>Add contacts</h2><form id="up"><label for="file">Upload a CSV file (in Excel: Save As, CSV)</label><input id="file" type="file" accept=".csv,.txt" />
-        <label for="paste">Or paste one per line: phone, first name, last name</label><textarea id="paste" placeholder="845-555-0100, Moshe, Klein"></textarea>
-        <label for="into">Put them in</label><select id="into">${groupOptions(groups, 'No group yet')}</select>
-        <label class="check"><input type="checkbox" id="consent" required /><span>These people agreed to get text messages from me.</span></label><button class="btn" type="submit">Add contacts</button></form>`);
-      $('#find select').value = group; if ($('#into')) $('#into').value = group;
+      frame('contacts', `${title('Contacts', plural(d.total, 'contact'), `<button class="btn" id="new">${icon('plus')}Add contacts</button>`)}
+        <form class="toolbar" id="find"><input name="q" type="search" placeholder="Search name or number" value="${esc(q)}" aria-label="Search" /><select name="group" aria-label="Group">${groupOptions(groups, 'All contacts')}</select><button class="btn-line">Search</button></form>
+        <div class="selbar" id="selbar" hidden><b id="selcount"></b><button class="btn sm" id="msg">Send message</button><select id="bulk" aria-label="Group to use">${groupOptions(groups, 'Choose a group')}</select><button class="btn-line sm" id="add">Add to group</button><button class="btn-line sm" id="rem">Remove from group</button><button class="btn-ghost sm danger" id="del">Delete</button></div>
+        ${d.contacts.length ? `<div class="panel flush">${table(['<input type="checkbox" id="all" aria-label="Select all" />', 'Name', 'Phone', 'Groups'], d.contacts.map((c, i) => `<tr><td><input type="checkbox" class="pick" value="${c.id}" data-i="${i}" aria-label="Select" /></td><td dir="auto">${esc(fullName(c) || '—')}</td><td class="nowrap">${fmt(c.phone)}${c.stopped ? ' <span class="fine">unsubscribed</span>' : ''}</td><td dir="auto">${esc(c.groups || '—')}</td></tr>`), '')}</div>`
+          : empty(q || group ? 'Nothing found' : 'No contacts yet', q || group ? 'Try another search.' : 'Upload a spreadsheet or paste a list of numbers.')}
+        <div class="row">${page > 0 ? `<a class="btn-line sm" href="${link({ page: page - 1 })}">Previous</a>` : ''}${(page + 1) * 50 < d.total ? `<a class="btn-line sm" href="${link({ page: page + 1 })}">Next</a>` : ''}</div>`);
+      $('#find select').value = group;
       on('#find', 'submit', async (f) => { location.hash = link({ ...vals(f), page: 0 }).slice(1); });
-      on('#all', 'change', async (el) => app.querySelectorAll('.pick').forEach((x) => { x.checked = el.checked; }));
-      const picked = () => { const l = [...app.querySelectorAll('.pick:checked')].map((x) => x.value); if (!l.length) throw new Error('Select contacts first.'); return l; };
-      const move = async (remove) => { const ids = picked(); if (!$('#bulk').value) throw new Error('Choose a group.'); await call('/contacts/group', { ids, group_id: $('#bulk').value, remove }); toast('Done.'); route(); };
+      const rows = () => [...app.querySelectorAll('.pick:checked')];
+      const bar = () => { const l = rows().length; $('#selbar').hidden = !l; $('#selcount').textContent = `${num(l)} selected`; };
+      on('.pick', 'change', async () => bar());
+      on('#all', 'change', async (el) => { app.querySelectorAll('.pick').forEach((x) => { x.checked = el.checked; }); bar(); });
+      const picked = () => rows().map((x) => x.value);
+      const move = async (remove) => { if (!$('#bulk').value) throw new Error('Choose a group first.'); await call('/contacts/group', { ids: picked(), group_id: $('#bulk').value, remove }); toast('Done.'); route(); };
       on('#add', 'click', () => move(false)); on('#rem', 'click', () => move(true));
-      on('#del', 'click', async () => { const ids = picked(); if (!confirm(`Delete ${ids.length} contact(s)?`)) return; await call('/contacts/delete', { ids }); route(); });
-      on('#up', 'submit', async () => {
-        const file = $('#file').files[0];
-        const list = parseContacts((file ? await file.text() : '') + '\n' + $('#paste').value);
-        if (!list.length) throw new Error('No phone numbers found.');
-        let added = 0, skipped = 0;
-        for (let i = 0; i < list.length; i += 2000) {
-          const r = await call('/contacts/add', { contacts: list.slice(i, i + 2000), group_id: $('#into').value, consent: $('#consent').checked });
-          added += r.added; skipped += r.skipped;
-        }
-        toast(`${num(added)} added${skipped ? `, ${num(skipped)} skipped (not a US or Canada number)` : ''}.`); route();
+      on('#msg', 'click', async () => {
+        const list = rows().map((x) => d.contacts[x.dataset.i]).filter((c) => !c.stopped);
+        if (!list.length) throw new Error('Those contacts have unsubscribed.');
+        draft.to = 'people'; draft.numbers = new Map(list.map((c) => [c.phone, fullName(c)])); location.hash = 'send';
       });
+      on('#del', 'click', async () => { const ids = picked(); if (!await confirmBox(`Delete ${plural(ids.length, 'contact')}?`, 'They are removed from every group.', 'Delete', true)) return; await call('/contacts/delete', { ids }); toast('Deleted.'); route(); });
+      on('#new', 'click', async () => {
+        let msg = '';
+        const done = await dialog({
+          title: 'Add contacts', ok: 'Add contacts',
+          body: `<label for="file">Upload a CSV file (in Excel: Save As, CSV)</label><input id="file" type="file" accept=".csv,.txt" />
+            <label for="paste">Or paste one per line: phone, first name, last name</label><textarea id="paste" name="paste" dir="auto" placeholder="845-555-0100, Moshe, Klein"></textarea>
+            <label for="into">Put them in</label><select id="into" name="into">${groupOptions(groups, 'No group')}</select>
+            <label class="check"><input type="checkbox" name="consent" required /><span>These people agreed to get text messages from me.</span></label>`,
+          submit: async (v, box) => {
+            const file = box.querySelector('#file').files[0];
+            const list = parseContacts((file ? await file.text() : '') + '\n' + v.paste);
+            if (!list.length) throw new Error('No phone numbers found.');
+            let added = 0, skipped = 0;
+            for (let i = 0; i < list.length; i += 2000) {
+              const r = await call('/contacts/add', { contacts: list.slice(i, i + 2000), group_id: v.into, consent: true });
+              added += r.added; skipped += r.skipped;
+            }
+            msg = `${num(added)} added${skipped ? `, ${num(skipped)} skipped (not a US or Canada number)` : ''}.`;
+          },
+        });
+        if (done) { toast(msg); route(); }
+      });
+      if (group && $('#bulk')) $('#bulk').value = group;
     },
 
     async history() {
-      const { broadcasts } = await call('/broadcasts');
+      const n = seq, [{ broadcasts }, { groups }] = await Promise.all([call('/broadcasts'), call('/groups')]);
+      if (n !== seq) return;
       const label = { scheduled: 'Scheduled', preparing: 'Starting', sending: 'Sending', sent: 'Sent', failed: 'Failed', canceled: 'Canceled' };
-      frame('history', `<h1>History</h1>${table(['When', 'Message', 'Status', 'Sent'], broadcasts.map((b) => `<tr><td>${date(b.send_at)}</td><td>${esc(b.body)}${b.image_url ? ' <span class="fine">(picture)</span>' : ''}</td><td>${label[b.status] || esc(b.status)}${b.error ? `<br><span class="fine">${esc(b.error)}</span>` : ''}${b.status === 'scheduled' ? `<br><button class="mini" data-cancel="${b.id}">Cancel</button>` : ''}</td><td>${num(b.sent)} of ${num(b.recipients)}${b.failed ? `<br><span class="fine">${num(b.failed)} failed, credits returned</span>` : ''}</td></tr>`), 'Nothing sent yet.')}`);
-      on('[data-cancel]', 'click', async (el) => { if (!confirm('Cancel this scheduled message?')) return; await call('/broadcasts/cancel', { id: el.dataset.cancel }); route(); });
-      if (broadcasts.some((b) => b.status === 'sending' || b.status === 'preparing' || (b.status === 'scheduled' && b.send_at <= Date.now()))) setTimeout(() => { if (location.hash === '#history') route(); }, 5000);
+      const to = (b) => {
+        let t; try { t = JSON.parse(b.targets); } catch { return ''; }
+        const g = (Array.isArray(t) ? t : t.g || []).map((id) => groups.find((x) => x.id === id)?.name || 'a deleted group'), nums = t.n || [];
+        return [...g, ...(nums.length > 3 ? [`${num(nums.length)} single numbers`] : nums.map(fmt))].join(', ');
+      };
+      const used = (b) => (b.status === 'canceled' || (b.status === 'failed' && !b.sent && !b.failed) ? 0 : (b.recipients - (b.failed || 0)) * b.credits_each);
+      frame('history', `${title('History', 'Every message, who it went to and what it used.')}
+        ${broadcasts.length ? broadcasts.map((b) => `<article class="panel msg"><header><span class="status ${b.status}">${label[b.status] || esc(b.status)}</span><time>${date(b.send_at)}</time></header>
+          <p class="text" dir="auto">${esc(b.body)}</p>${b.image_url ? '<p class="fine">With a picture</p>' : ''}<p class="fine" dir="auto">To ${esc(to(b))}</p>
+          <dl><div><dt>${b.status === 'scheduled' ? 'People' : 'Sent'}</dt><dd>${b.status === 'scheduled' ? num(b.recipients) : `${num(b.sent)} of ${num(b.recipients)}`}</dd></div><div><dt>Credits each</dt><dd>${num(b.credits_each)}</dd></div><div><dt>${b.status === 'scheduled' ? 'Will use' : 'Credits used'}</dt><dd>${num(used(b))}</dd></div></dl>
+          ${b.failed ? `<p class="fine">${plural(b.failed, 'text')} failed; those credits were returned.</p>` : ''}${b.error ? `<p class="fine warn">${esc(b.error)}</p>` : ''}
+          ${b.status === 'scheduled' ? `<div class="actions"><button class="btn-line sm" data-cancel="${b.id}">Cancel this message</button></div>` : ''}</article>`).join('')
+          : empty('Nothing sent yet', 'Your messages will show here.', '<a class="btn" href="#send">Send your first message</a>')}`);
+      on('[data-cancel]', 'click', async (el) => { if (!await confirmBox('Cancel this message?', 'It will not be sent and no credits are used.', 'Cancel message', true)) return; await call('/broadcasts/cancel', { id: el.dataset.cancel }); toast('Canceled.'); route(); });
+      if (broadcasts.some((b) => b.status === 'sending' || b.status === 'preparing' || (b.status === 'scheduled' && b.send_at <= Date.now()))) setTimeout(() => { if (n === seq) route(); }, 5000);
     },
 
     async billing() {
-      const d = await call('/billing'), a = me.account, p = me.pricing;
-      const plan = (x) => `<div class="plan"><h3>${esc(x.name)}</h3><div class="price">${money(x.price_cents)}${x.type === 'monthly' ? ' <small>a month</small>' : ''}</div><p>${num(x.credits)} credits</p>${x.blurb ? `<p class="fine">${esc(x.blurb)}</p>` : ''}
-        ${a.plan_id === x.id && a.sub_status && a.sub_status !== 'past_due' ? '<p>Your plan</p>' : `<button class="btn" data-buy="${x.id}">${x.type === 'monthly' ? (a.sub_status ? 'Switch' : 'Subscribe') : 'Buy'}</button>`}</div>`;
+      const n = seq, d = await call('/billing');
+      if (n !== seq) return;
+      const a = me.account, p = me.pricing;
+      const plan = (x) => { const mine = a.plan_id === x.id && a.sub_status && a.sub_status !== 'past_due';
+        return `<div class="plan${mine ? ' mine' : ''}"><h3>${esc(x.name)}</h3><div class="price">${money(x.price_cents)}${x.type === 'monthly' ? ' <small>a month</small>' : ''}</div><p>${num(x.credits)} credits</p>${x.blurb ? `<p class="fine">${esc(x.blurb)}</p>` : ''}
+        ${mine ? '<p class="current">Your plan</p>' : `<button class="btn wide" data-buy="${x.id}">${x.type === 'monthly' ? (a.sub_status ? 'Switch to this' : 'Subscribe') : 'Buy'}</button>`}</div>`; };
       const list = (type) => d.plans.filter((x) => x.type === type);
-      frame('billing', `<h1>Billing</h1>${stats([[num(a.monthly), 'monthly credits'], [num(a.purchased), 'package credits'], [money(a.owed), 'pay-as-you-go balance']])}
-        <h2>Cards on file</h2>${table(['Card', 'Expires', ''], d.cards.map((c) => `<tr><td>${esc(c.brand)} ending ${esc(c.last4)}${c.default ? ' <span class="fine">used for charges</span>' : ''}</td><td>${esc(c.exp)}</td><td>${c.default ? '' : `<button class="mini" data-def="${c.id}">Use for charges</button> `}<button class="mini" data-rm="${c.id}">Remove</button></td></tr>`), 'No card saved yet.')}
-        <div class="row"><button class="btn-line" id="addcard">Add a card</button></div><div id="card-box"></div>
-        ${a.plan ? `<h2>Monthly plan</h2><p>${esc(a.plan)}, ${money(a.price)} a month. ${a.sub_status === 'canceling' ? `Ends ${date(a.period_end)}.` : `Renews ${date(a.period_end)}.`}</p><div class="row">${a.sub_status === 'canceling' ? '<button class="btn-line" id="resume">Resume</button>' : '<button class="btn-line" id="cancel">Cancel plan</button>'}</div>` : ''}
+      frame('billing', `${title('Billing', 'Your credits, cards and payments.')}
+        ${stats([[num(credits()), 'credits available'], [num(me.counts.used30), 'used in the last 30 days'], [num(a.monthly), 'monthly credits'], [num(a.purchased), 'package credits'], ...(a.payg || a.owed ? [[money(a.owed), 'pay-as-you-go balance']] : [])])}
+        <section class="panel"><h2>Cards on file</h2>${d.cards.length ? d.cards.map((c) => `<div class="cardrow"><div><b>${esc(c.brand)} ending ${esc(c.last4)}</b><small>Expires ${esc(c.exp)}${c.default ? ' · used for charges' : ''}</small></div><div class="actions">${c.default ? '' : `<button class="btn-line sm" data-def="${c.id}">Use for charges</button>`}<button class="btn-ghost sm danger" data-rm="${c.id}">Remove</button></div></div>`).join('') : '<p class="fine">No card saved yet.</p>'}
+          <div class="row"><button class="btn-line sm" id="addcard">${icon('plus')}Add a card</button></div><div id="card-box"></div></section>
+        ${a.plan ? `<section class="panel"><h2>Monthly plan</h2><p>${esc(a.plan)}, ${money(a.price)} a month. ${a.sub_status === 'canceling' ? `Ends ${date(a.period_end)}.` : `Renews ${date(a.period_end)}.`}</p><div class="row">${a.sub_status === 'canceling' ? '<button class="btn sm" id="resume">Resume plan</button>' : '<button class="btn-ghost sm danger" id="cancel">Cancel plan</button>'}</div></section>` : ''}
         ${list('monthly').length ? `<h2>Monthly plans</h2><p class="fine">Charged every month until you cancel. Unused monthly credits do not roll over. Switching charges the new plan now and replaces your monthly credits.</p><div class="plans">${list('monthly').map(plan).join('')}</div>` : ''}
         ${list('onetime').length ? `<h2>One-time packages</h2><div class="plans">${list('onetime').map(plan).join('')}</div>` : ''}
-        ${p.payg_enabled || a.payg ? `<h2>Pay as you go</h2><p>${p.rate}¢ a credit after your credits run out. Your card is charged automatically once ${money(p.threshold)} is owed, or monthly.</p><div class="row"><button class="${a.payg ? 'btn-line' : 'btn'}" id="payg">${a.payg ? 'Turn off (charges any balance)' : 'Turn on pay as you go'}</button></div>` : ''}
-        <h2>Payments</h2>${table(['Date', 'For', 'Amount', 'Status'], d.payments.map((x) => `<tr><td>${date(x.created)}</td><td>${esc(x.description)}</td><td>${money(x.amount_cents)}</td><td>${esc(x.status)}</td></tr>`), 'No payments yet.')}
-        <h2>Credit history</h2>${table(['Date', 'What', 'Credits'], d.ledger.map((x) => `<tr><td>${date(x.at)}</td><td>${esc(x.reason)}</td><td>${x.delta > 0 ? '+' : ''}${num(x.delta)}</td></tr>`), 'Nothing yet.')}`);
-      const again = async (msg) => { if (msg) toast(msg); me = await call('/me'); await views.billing(); };
+        ${p.payg_enabled || a.payg ? `<section class="panel"><h2>Pay as you go</h2><p>${p.rate}¢ a credit after your credits run out. Your card is charged automatically once ${money(p.threshold)} is owed, or monthly.</p><div class="row"><button class="${a.payg ? 'btn-line' : 'btn'} sm" id="payg">${a.payg ? 'Turn off (charges any balance)' : 'Turn on pay as you go'}</button></div></section>` : ''}
+        <section class="panel"><h2>Credit history</h2>${table(['Date', 'What happened', 'Credits'], d.ledger.map((x) => `<tr><td class="nowrap">${date(x.at)}</td><td dir="auto">${esc(x.reason)}</td><td class="${x.delta > 0 ? 'plus' : ''}">${x.delta > 0 ? '+' : ''}${num(x.delta)}</td></tr>`), 'Nothing yet.')}</section>
+        <section class="panel"><h2>Payments</h2>${table(['Date', 'For', 'Amount', 'Status'], d.payments.map((x) => `<tr><td class="nowrap">${date(x.created)}</td><td>${esc(x.description)}</td><td>${money(x.amount_cents)}</td><td>${esc(x.status)}</td></tr>`), 'No payments yet.')}</section>`);
+      const again = async (msg) => { if (msg) toast(msg); me = await call('/me'); header(); await views.billing(); };
       on('#addcard', 'click', () => addCard(again));
       on('[data-def]', 'click', async (b) => { await call('/cards/default', { id: b.dataset.def }); await again('Saved.'); });
-      on('[data-rm]', 'click', async (b) => { if (!confirm('Remove this card?')) return; await call('/cards/remove', { id: b.dataset.rm }); await again('Card removed.'); });
+      on('[data-rm]', 'click', async (b) => { if (!await confirmBox('Remove this card?', 'It will no longer be charged.', 'Remove', true)) return; await call('/cards/remove', { id: b.dataset.rm }); await again('Card removed.'); });
       on('[data-buy]', 'click', async (b) => {
         const x = d.plans.find((y) => y.id === b.dataset.buy);
         if (!d.cards.length) throw new Error('Add a card first.');
-        if (!confirm(`Charge ${money(x.price_cents)}${x.type === 'monthly' ? ' now and every month until you cancel' : ' once'}? Payments are non-refundable.`)) return;
+        if (!await confirmBox(`${x.type === 'monthly' ? 'Subscribe to' : 'Buy'} ${esc(x.name)}?`, `Your card is charged <b>${money(x.price_cents)}</b>${x.type === 'monthly' ? ' now and every month until you cancel' : ' once'}. Payments are non-refundable.`, `Pay ${money(x.price_cents)}`)) return;
         let r = await call('/buy', { plan_id: x.id, accept: true });
         if (r.client_secret) {
-          const stripe = await stripeJs(me.pk || (await call('/cards/setup', {})).pk);
+          const stripe = await stripeJs((await call('/cards/setup', {})).pk);
           const res = await stripe.handleNextAction({ clientSecret: r.client_secret });
           if (res.error) throw new Error(res.error.message);
           r = await call('/buy/confirm', { payment_id: r.payment_id });
         }
         await again(r.paid ? 'Thank you. Your credits are ready.' : 'Your payment is processing.');
       });
-      on('#cancel', 'click', async () => { if (!confirm('Cancel your plan? It stays active until the end of the paid month. There are no refunds.')) return; await call('/plan/cancel', {}); await again('Your plan will not renew.'); });
+      on('#cancel', 'click', async () => { if (!await confirmBox('Cancel your plan?', 'It stays active until the end of the paid month. There are no refunds.', 'Cancel plan', true)) return; await call('/plan/cancel', {}); await again('Your plan will not renew.'); });
       on('#resume', 'click', async () => { await call('/plan/resume', {}); await again('Your plan will renew.'); });
       on('#payg', 'click', async () => {
-        if (!a.payg && !confirm(`Turn on pay as you go? You authorize automatic, non-refundable charges to your card for what you use, at ${p.rate}¢ a credit.`)) return;
+        if (!a.payg && !await confirmBox('Turn on pay as you go?', `You authorize automatic, non-refundable charges to your card for what you use, at ${p.rate}¢ a credit.`, 'Turn on')) return;
         await call('/payg', { on: !a.payg, accept: true }); await again('Saved.');
       });
     },
 
     async account() {
       const a = me.account;
-      frame('account', `<h1>Account</h1><p>${esc(a.email)}</p><form class="narrow" id="pf">${field('name', 'Your name', 'text', `required value="${esc(a.name)}"`)}${field('org', 'Organization name (shown on every text)', 'text', `required maxlength="40" value="${esc(a.org)}"`)}<button class="btn" type="submit">Save</button></form>
-        <p style="margin-top:28px"><a href="../terms.html">Terms</a> · <a href="../privacy.html">Privacy</a></p>`);
-      on('#pf', 'submit', async (f) => { await call('/profile', vals(f)); toast('Saved.'); });
+      frame('account', `${title('Account', esc(a.email))}<section class="panel narrow"><form id="pf">${field('name', 'Your name', 'text', `required value="${esc(a.name)}"`)}${field('org', 'Organization name (shown on every text)', 'text', `required maxlength="40" dir="auto" value="${esc(a.org)}"`)}<div class="row"><button class="btn" type="submit">Save</button></div></form></section>
+        <p><a href="../terms.html">Terms</a> · <a href="../privacy.html">Privacy</a></p>`);
+      on('#pf', 'submit', async (f) => { await call('/profile', vals(f)); me = await call('/me'); toast('Saved.'); });
     },
   };
 
@@ -251,18 +467,20 @@
   async function route() {
     const [name, query] = location.hash.slice(1).split('?');
     const raw = new URLSearchParams(location.hash.slice(1));
+    const n = ++seq;
+    document.querySelectorAll('dialog').forEach((d) => d.close());
     try {
       if (raw.get('verify')) { await call('/auth/verify', { token: raw.get('verify') }); toast('Email confirmed.'); location.hash = token ? 'send' : 'login'; return; }
       if (raw.get('reset')) return authView('reset', raw);
       if (!token) return authView(['signup', 'login', 'forgot'].includes(name) ? name : 'login', raw);
-      me = await call('/me');
-      nav.innerHTML = '<button class="btn-line" id="out">Sign out</button>';
-      document.getElementById('out').onclick = async () => { try { await call('/logout', {}); } catch { /* signed out anyway */ } setToken(''); location.hash = 'login'; };
+      const fresh = await call('/me');
+      if (n !== seq) return;
+      me = fresh; header();
       await (views[name] || views.send)(new URLSearchParams(query || ''));
     } catch (e) {
       if (token || !location.hash.startsWith('#login')) app.innerHTML = `<div class="note bad">${esc(e.message)}</div>`;
     }
   }
-  window.addEventListener('hashchange', route);
+  window.addEventListener('hashchange', () => { window.scrollTo(0, 0); route(); });
   route();
 })();

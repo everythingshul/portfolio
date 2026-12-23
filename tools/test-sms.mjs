@@ -111,6 +111,30 @@ await api('/broadcasts/create', { groups: [gid], body: 'paid' }, token); await t
 assert.equal(world.texts.length, 1); assert.equal(world.charges.at(-1).amount, 63);
 assert.equal((await api('/me', null, token)).account.owed, 0);
 
+// counting as the provider does: 67 a credit with Hebrew, 153 without, pictures cost the text plus 5
+const count = async (body, extra = {}) => (await api('/compose', { numbers: ['8455550201'], body, ...extra }, token)).each;
+const prefix = 'Shul A: '.length;
+assert.equal(await count('a'.repeat(153 - prefix)), 1);
+assert.equal(await count('a'.repeat(154 - prefix)), 2);
+assert.equal(await count('א'.repeat(67 - prefix)), 1);
+assert.equal(await count('א'.repeat(68 - prefix)), 2);
+assert.equal(await count('א'.repeat(135 - prefix)), 3);
+assert.equal(await count('hi', { image_url: 'https://x.test/a.jpg' }), 6);
+
+// single numbers, with a group, duplicates once, opted-out skipped, consent required
+const mix = { groups: [gid], numbers: ['(845) 555-0201', '845-555-0201', '8455550103', '8455550102', 'junk'], body: 'mix' };
+const est = await api('/compose', mix, token);
+assert.equal(est.recipients, 2); assert.equal(est.stopped, 1);
+await api('/admin/account', { id: (await api('/admin/accounts', null, A)).accounts.find((a) => a.email === 'a@example.com').id, add_credits: 20 }, A);
+await api('/broadcasts/create', mix, token, 400);
+world.texts.length = 0;
+await api('/broadcasts/create', { ...mix, consent: true }, token); await t.drain();
+assert.deepEqual(world.texts.map((x) => x.to).sort(), ['8455550103', '8455550201']);
+world.texts.length = 0;
+await api('/broadcasts/create', { numbers: ['8455550202'], body: 'just one', consent: true }, token); await t.drain();
+assert.equal(world.texts.length, 1);
+assert.ok((await api('/me', null, token)).counts.used30 > 0);
+
 // suspension, admin credits
 const acct = (await api('/admin/accounts', null, A)).accounts.find((a) => a.email === 'a@example.com');
 await api('/admin/account', { id: acct.id, add_credits: 10 }, A);

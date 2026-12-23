@@ -1,5 +1,5 @@
 // What a signed-in customer can do. Incoming texts are never returned from here.
-import { fail, id, sha, clean, oneLine, phone10, all, first, run, stmt, settings, limit, email, safeEqual, fullText, segments, creditsFor } from './lib.js';
+import { fail, id, sha, clean, oneLine, phone10, all, first, run, stmt, settings, limit, email, safeEqual, fullText, measure, creditsFor } from './lib.js';
 import * as bill from './billing.js';
 import { audienceSql, RESERVED } from './send.js';
 
@@ -114,10 +114,12 @@ async function addContacts(env, a, b) {
 async function composeInfo(env, a, b) {
   const s = await settings(env);
   const body = clean(b.body, 1200);
-  const targets = JSON.stringify(ids(b.groups));
+  const numbers = [...new Set((Array.isArray(b.numbers) ? b.numbers : []).slice(0, 1000).map(phone10).filter(Boolean))];
+  const targets = JSON.stringify({ g: ids(b.groups), n: numbers });
   const n = (await first(env, `SELECT COUNT(*) c FROM (${audienceSql})`, a.id, targets)).c;
-  const text = fullText(a.org, body), each = creditsFor(s, text, b.image_url);
-  return { s, body, targets, recipients: n, each, total: n * each, parts: segments(text), length: text.length };
+  const stopped = numbers.length ? (await first(env, 'SELECT COUNT(*) c FROM optouts WHERE phone IN (SELECT value FROM json_each(?))', JSON.stringify(numbers))).c : 0;
+  const text = fullText(a.org, body), each = creditsFor(s, text, b.image_url), m = measure(s, text);
+  return { s, body, targets, numbers, recipients: n, stopped, each, total: n * each, parts: m.parts, length: m.length };
 }
 
 async function createBroadcast(env, a, b) {
@@ -125,7 +127,8 @@ async function createBroadcast(env, a, b) {
   if (a.status !== 'active') throw fail('Your account is suspended. Contact us.', 403);
   const c = await composeInfo(env, a, b);
   if (!c.body) throw fail('Write a message.');
-  if (!c.recipients) throw fail('Choose a group that has people in it.');
+  if (!c.recipients) throw fail('Choose a group with people in it, or add a number.');
+  if (c.numbers.length && !b.consent) throw fail('Please confirm the people you typed in agreed to get your texts.');
   const image = b.image_url && /^https:\/\/[^\s"'<>]+$/.test(b.image_url) ? b.image_url : null;
   const sendAt = b.send_at ? Number(b.send_at) : Date.now();
   if (!Number.isFinite(sendAt) || sendAt > Date.now() + 366 * 864e5) throw fail('Choose a time within the next year.');
@@ -155,10 +158,11 @@ export async function portalRoutes(env, request, a, path, url, b) {
   if (get && path === '/me') {
     const s = await settings(env);
     const counts = await first(env, `SELECT (SELECT COUNT(*) FROM contacts WHERE account_id = ?1) contacts, (SELECT COUNT(*) FROM groups WHERE account_id = ?1) groups,
-      (SELECT COALESCE(SUM(sent),0) FROM broadcasts WHERE account_id = ?1) sent, (SELECT COUNT(*) FROM broadcasts WHERE account_id = ?1 AND status = 'scheduled') scheduled`, a.id);
+      (SELECT COALESCE(SUM(sent),0) FROM broadcasts WHERE account_id = ?1) sent, (SELECT COUNT(*) FROM broadcasts WHERE account_id = ?1 AND status = 'scheduled') scheduled,
+      (SELECT COALESCE(-SUM(delta),0) FROM ledger WHERE account_id = ?1 AND at > ?2 AND (reason LIKE 'Sent%' OR reason LIKE 'Returned%')) used30`, a.id, Date.now() - 30 * 864e5);
     return { account: { email: a.email, name: a.name, org: a.org, verified: !!a.verified, status: a.status, monthly: a.monthly_credits, purchased: a.purchased_credits, payg: !!a.payg, owed: a.owed_cents,
       plan_id: a.plan_id, plan: a.plan_name, price: a.sub_price, sub_status: a.sub_status, period_end: a.period_end }, counts,
-      pricing: { payg_enabled: s.payg_enabled === '1', rate: Number(s.payg_rate_cents), threshold: Number(s.payg_threshold_cents), mms: Number(s.mms_credits) } };
+      pricing: { payg_enabled: s.payg_enabled === '1', rate: Number(s.payg_rate_cents), threshold: Number(s.payg_threshold_cents), mms: Number(s.mms_credits), gsm: Number(s.gsm_chars), uni: Number(s.uni_chars) } };
   }
   if (path === '/resend') { await limit(env, 'verify:' + a.id, 3, 36e5); await sendVerify(env, a); return { ok: true }; }
   if (path === '/profile') { const name = oneLine(b.name, 80), org = oneLine(b.org, 40); if (!name || !org) throw fail('Name and organization are required.'); await run(env, 'UPDATE accounts SET name = ?, org = ? WHERE id = ?', name, org, a.id); return { ok: true }; }
@@ -193,11 +197,11 @@ export async function portalRoutes(env, request, a, path, url, b) {
     return { ok: true };
   }
 
-  if (path === '/compose') { const c = await composeInfo(env, a, b); return { recipients: c.recipients, each: c.each, total: c.total, parts: c.parts, length: c.length }; }
+  if (path === '/compose') { const c = await composeInfo(env, a, b); return { recipients: c.recipients, stopped: c.stopped, each: c.each, total: c.total, parts: c.parts, length: c.length }; }
   if (path === '/upload') return uploadImage(env, a, request);
   if (path === '/broadcasts/create') return createBroadcast(env, a, b);
   if (path === '/broadcasts/cancel') { const r = await run(env, `UPDATE broadcasts SET status = 'canceled' WHERE id = ? AND account_id = ? AND status = 'scheduled'`, b.id || '', a.id); if (!r.meta.changes) throw fail('It has already started.'); return { ok: true }; }
-  if (get && path === '/broadcasts') return { broadcasts: await all(env, `SELECT id, body, image_url, send_at, status, recipients, credits_each, error,
+  if (get && path === '/broadcasts') return { broadcasts: await all(env, `SELECT id, body, image_url, targets, send_at, status, recipients, credits_each, error,
     CASE WHEN status = 'sending' THEN (SELECT COUNT(*) FROM messages m WHERE m.broadcast_id = b.id AND m.status = 'sent') ELSE sent END sent, failed FROM broadcasts b WHERE account_id = ? ORDER BY send_at DESC LIMIT 100`, a.id) };
 
   if (get && path === '/billing') return {

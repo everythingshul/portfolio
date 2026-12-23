@@ -8,7 +8,7 @@
     const group = (type, title) => { const l = d.plans.filter((p) => p.type === type); return l.length ? `<h3>${title}</h3><div class="plans" style="margin-top:14px">${l.map(card).join('')}</div>` : ''; };
     const payg = d.payg ? `<h3>Pay as you go</h3><p>${(d.payg.rate).toLocaleString('en-US')}¢ a credit, charged to your card automatically. No monthly fee.</p>` : '';
     const html = group('monthly', 'Monthly plans') + group('onetime', 'One-time packages') + payg;
-    if (html) box.innerHTML = html + `<p class="fine" style="margin-top:20px">One credit is one text part to one person (160 characters in English, 70 in Hebrew). A picture message is ${num(d.mms)} credits. Payments are non-refundable.</p>`;
+    if (html) box.innerHTML = html + `<p class="fine" style="margin-top:20px">One credit sends up to ${num(d.gsm)} English characters, or ${num(d.uni)} with Hebrew or emoji, to one person. A picture adds ${num(d.mms)} credits. Payments are non-refundable.</p>`;
     if (d.free) document.getElementById('free').textContent = `New accounts start with ${num(d.free)} free credits.`;
     if (d.number) document.querySelectorAll('[data-number]').forEach((e) => { e.textContent = d.number.replace(/^(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3'); });
   } catch { /* keeps the default text */ }

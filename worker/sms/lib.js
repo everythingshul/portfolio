@@ -24,7 +24,8 @@ export const DEFAULTS = {
   payg_enabled: '0', payg_rate_cents: '3',   // price of one credit on pay-as-you-go, in cents
   payg_threshold_cents: '1000',              // the card is charged whenever this much is owed
   payg_max_days: '30',                       // ...or when the oldest unpaid usage is this old
-  mms_credits: '3', free_credits: '0', stripe_pk: '',
+  mms_credits: '5', free_credits: '0', stripe_pk: '',
+  gsm_chars: '153', uni_chars: '67',           // characters per credit, as our provider counts them: basic English / Hebrew, emoji and the rest
   sms_number: '',                            // the one number everything is sent from (10 digits)
 };
 export async function settings(env) {
@@ -33,20 +34,23 @@ export async function settings(env) {
   return out;
 }
 
-// How carriers count a text: 160 characters per part, or 70 once there is anything outside the basic alphabet (Hebrew, emoji).
+// Counted the way our provider counts: 153 characters per credit in the basic alphabet, 67 once there is Hebrew, emoji or
+// anything else outside it. sms/portal/portal.js has the same rule for the live count: change both together.
 const GSM = '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà';
 const GSM2 = '^{}\\[~]|€';
-export function segments(text) {
-  let n = 0;
+export function measure(s, text) {
+  let n = 0, unicode = false;
   for (const c of text) {
     if (GSM.includes(c)) n += 1; else if (GSM2.includes(c)) n += 2;
-    else return text.length <= 70 ? 1 : Math.ceil(text.length / 67);
+    else { unicode = true; break; }
   }
-  return n <= 160 ? 1 : Math.ceil(n / 153);
+  const length = unicode ? text.length : n, per = Number(unicode ? s.uni_chars : s.gsm_chars);
+  return { unicode, length, per, parts: Math.max(1, Math.ceil(length / per)) };
 }
 // Every text starts with the organization's name: one number is shared, so people must see who it is from.
 export const fullText = (org, body) => `${org}: ${body}`;
-export const creditsFor = (s, text, image) => (image ? Number(s.mms_credits) : segments(text));
+// A picture costs the text itself plus a fixed extra.
+export const creditsFor = (s, text, image) => measure(s, text).parts + (image ? Number(s.mms_credits) : 0);
 
 export async function limit(env, key, max, windowMs) {
   const since = Date.now() - windowMs;

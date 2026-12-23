@@ -18,7 +18,7 @@ export async function adminRoutes(env, method, path, url, b) {
       if (b[k] == null) continue;
       if (k === 'sms_number') { const v = phone10(b[k]); if (b[k] && !v) throw fail('Enter a US or Canada number.'); out[k] = v; }
       else if (k === 'stripe_pk') { const v = oneLine(b[k], 200); if (v && !/^pk_(live|test)_[A-Za-z0-9]+$/.test(v)) throw fail('The publishable key starts with pk_.'); out[k] = v; }
-      else out[k] = String(int(b[k], k === 'mms_credits' || k === 'payg_rate_cents' || k === 'payg_max_days' ? 1 : k === 'payg_threshold_cents' ? 50 : 0, 1e7, k.replace(/_/g, ' ')));
+      else out[k] = String(int(b[k], k === 'gsm_chars' || k === 'uni_chars' ? 1 : k === 'mms_credits' ? 0 : k === 'payg_rate_cents' || k === 'payg_max_days' ? 1 : k === 'payg_threshold_cents' ? 50 : 0, 1e7, k.replace(/_/g, ' ')));
     }
     if (Object.keys(out).length) await env.DB.batch(Object.entries(out).map(([k, v]) => stmt(env, 'INSERT INTO settings (k, v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', k, v)));
     return { ok: true };

@@ -4,10 +4,12 @@ import { reserve, refund } from './billing.js';
 
 const PER_RUN = 20;   // free plan: at most 50 outside calls per run
 
-// Who a broadcast goes to: members of its groups, without anyone who opted out. Numbers appear once.
-export const audienceSql = `SELECT DISTINCT c.phone FROM members m JOIN contacts c ON c.id = m.contact_id JOIN groups g ON g.id = m.group_id
-  WHERE g.account_id = ?1 AND c.account_id = ?1 AND g.id IN (SELECT value FROM json_each(?2))
-  AND c.phone NOT IN (SELECT phone FROM optouts) AND NOT EXISTS (SELECT 1 FROM group_blocks b WHERE b.group_id = g.id AND b.phone = c.phone)`;
+// Who a broadcast goes to: members of its groups plus any single numbers, without anyone who opted out. Numbers appear once.
+// ?2 is {"g": [group ids], "n": [10-digit numbers]}.
+export const audienceSql = `SELECT c.phone AS phone FROM members m JOIN contacts c ON c.id = m.contact_id JOIN groups g ON g.id = m.group_id
+  WHERE g.account_id = ?1 AND c.account_id = ?1 AND g.id IN (SELECT value FROM json_each(?2, '$.g'))
+  AND c.phone NOT IN (SELECT phone FROM optouts) AND NOT EXISTS (SELECT 1 FROM group_blocks b WHERE b.group_id = g.id AND b.phone = c.phone)
+  UNION SELECT value AS phone FROM json_each(?2, '$.n') WHERE value NOT IN (SELECT phone FROM optouts)`;
 
 async function start(env, b) {
   const claim = await run(env, `UPDATE broadcasts SET status = 'preparing', send_at = ? WHERE id = ? AND status = 'scheduled'`, Date.now(), b.id);
@@ -20,7 +22,7 @@ async function start(env, b) {
     const n = (await first(env, `SELECT COUNT(*) c FROM (${audienceSql})`, a.id, b.targets)).c;
     if (!n) throw fail('Nobody to send to.');
     const text = fullText(a.org, b.body), each = creditsFor(s, text, b.image_url);
-    const from = await reserve(env, a.id, n * each, `Sent to ${n} people`);
+    const from = await reserve(env, a.id, n * each, `Sent to ${n} ${n === 1 ? 'person' : 'people'}, ${each} each: “${b.body.length > 40 ? b.body.slice(0, 40) + '…' : b.body}”`);
     await env.DB.batch([
       stmt(env, `UPDATE broadcasts SET status = 'sending', recipients = ?, credits_each = ?, from_monthly = ?, from_purchased = ?, from_payg = ?, payg_cents = ?, period_end = ? WHERE id = ?`, n, each, from.monthly, from.purchased, from.payg, from.cents, from.period_end, b.id),
       stmt(env, `INSERT INTO messages (broadcast_id, account_id, phone, body, image_url) SELECT ?3, ?1, phone, ?4, ?5 FROM (${audienceSql}) LIMIT ?6`, a.id, b.targets, b.id, text, b.image_url, n),

@@ -58,7 +58,7 @@ export default {
         const s = await settings(env);
         ctx.waitUntil(poke(env));
         return json({ plans: await all(env, 'SELECT id, type, name, price_cents, credits, blurb FROM plans WHERE active = 1 ORDER BY type, sort, price_cents'),
-          payg: s.payg_enabled === '1' ? { rate: Number(s.payg_rate_cents) } : null, mms: Number(s.mms_credits), free: Number(s.free_credits), number: s.sms_number, terms: TERMS_VERSION });
+          payg: s.payg_enabled === '1' ? { rate: Number(s.payg_rate_cents) } : null, mms: Number(s.mms_credits), gsm: Number(s.gsm_chars), uni: Number(s.uni_chars), free: Number(s.free_credits), number: s.sms_number, terms: TERMS_VERSION });
       }
       if (path.startsWith('/auth/') && request.method === 'POST') return json(await authRoutes(env, path, body, ip));
       if (path.startsWith('/admin/')) {
