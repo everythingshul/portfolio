@@ -3,7 +3,7 @@ import { fail, id, sha, clean, oneLine, phone10, all, first, run, stmt, settings
 import * as bill from './billing.js';
 import { audienceSql, RESERVED } from './send.js';
 
-export const TERMS_VERSION = '2026-12-22';
+export const TERMS_VERSION = '2026-12-23';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 async function token(env, accountId, kind, days) {
@@ -134,7 +134,7 @@ async function createBroadcast(env, a, b) {
   if (!Number.isFinite(sendAt) || sendAt > Date.now() + 366 * 864e5) throw fail('Choose a time within the next year.');
   if (b.send_at && sendAt < Date.now() - 6e4) throw fail('That time has passed.');
   const have = a.monthly_credits + a.purchased_credits;
-  if (c.total > have && !(a.payg && c.s.payg_enabled === '1')) throw fail(`Not enough credits: this needs ${c.total}, you have ${have}.`, 402);
+  if (c.total > have && !bill.autoOn(a, c.s)) throw fail(`Not enough credits: this needs ${c.total}, you have ${have}.`, 402);
   const bid = id();
   await run(env, `INSERT INTO broadcasts (id, account_id, body, image_url, targets, send_at, status, recipients, credits_each, created) VALUES (?,?,?,?,?,?,'scheduled',?,?,?)`, bid, a.id, c.body, image, c.targets, sendAt, c.recipients, c.each, Date.now());
   return { id: bid };
@@ -160,9 +160,10 @@ export async function portalRoutes(env, request, a, path, url, b) {
     const counts = await first(env, `SELECT (SELECT COUNT(*) FROM contacts WHERE account_id = ?1) contacts, (SELECT COUNT(*) FROM groups WHERE account_id = ?1) groups,
       (SELECT COALESCE(SUM(sent),0) FROM broadcasts WHERE account_id = ?1) sent, (SELECT COUNT(*) FROM broadcasts WHERE account_id = ?1 AND status = 'scheduled') scheduled,
       (SELECT COALESCE(-SUM(delta),0) FROM ledger WHERE account_id = ?1 AND at > ?2 AND (reason LIKE 'Sent%' OR reason LIKE 'Returned%')) used30`, a.id, Date.now() - 30 * 864e5);
-    return { account: { email: a.email, name: a.name, org: a.org, verified: !!a.verified, status: a.status, monthly: a.monthly_credits, purchased: a.purchased_credits, payg: !!a.payg, owed: a.owed_cents,
+    return { account: { email: a.email, name: a.name, org: a.org, verified: !!a.verified, status: a.status, monthly: a.monthly_credits, purchased: a.purchased_credits, payg: !!a.payg, reload: a.reload_cents,
       plan_id: a.plan_id, plan: a.plan_name, price: a.sub_price, sub_status: a.sub_status, period_end: a.period_end }, counts,
-      pricing: { payg_enabled: s.payg_enabled === '1', rate: Number(s.payg_rate_cents), threshold: Number(s.payg_threshold_cents), mms: Number(s.mms_credits), gsm: Number(s.gsm_chars), uni: Number(s.uni_chars) } };
+      number: s.sms_number, trusted: await all(env, 'SELECT phone, name FROM trusted WHERE account_id = ? ORDER BY created', a.id),
+      pricing: { payg_enabled: s.payg_enabled === '1', rate: Number(s.payg_rate_cents), min: Number(s.topup_min_cents), mms: Number(s.mms_credits), gsm: Number(s.gsm_chars), uni: Number(s.uni_chars) } };
   }
   if (path === '/resend') { await limit(env, 'verify:' + a.id, 3, 36e5); await sendVerify(env, a); return { ok: true }; }
   if (path === '/profile') { const name = oneLine(b.name, 80), org = oneLine(b.org, 40); if (!name || !org) throw fail('Name and organization are required.'); await run(env, 'UPDATE accounts SET name = ?, org = ? WHERE id = ?', name, org, a.id); return { ok: true }; }
@@ -201,7 +202,7 @@ export async function portalRoutes(env, request, a, path, url, b) {
   if (path === '/upload') return uploadImage(env, a, request);
   if (path === '/broadcasts/create') return createBroadcast(env, a, b);
   if (path === '/broadcasts/cancel') { const r = await run(env, `UPDATE broadcasts SET status = 'canceled' WHERE id = ? AND account_id = ? AND status = 'scheduled'`, b.id || '', a.id); if (!r.meta.changes) throw fail('It has already started.'); return { ok: true }; }
-  if (get && path === '/broadcasts') return { broadcasts: await all(env, `SELECT id, body, image_url, targets, send_at, status, recipients, credits_each, error,
+  if (get && path === '/broadcasts') return { broadcasts: await all(env, `SELECT id, body, image_url, targets, send_at, status, recipients, credits_each, fee, reply_to, error,
     CASE WHEN status = 'sending' THEN (SELECT COUNT(*) FROM messages m WHERE m.broadcast_id = b.id AND m.status = 'sent') ELSE sent END sent, failed FROM broadcasts b WHERE account_id = ? ORDER BY send_at DESC LIMIT 100`, a.id) };
 
   if (get && path === '/billing') return {
@@ -217,12 +218,19 @@ export async function portalRoutes(env, request, a, path, url, b) {
   if (path === '/buy/confirm') return bill.confirmPurchase(env, a, b.payment_id);
   if (path === '/plan/cancel') { await run(env, `UPDATE accounts SET sub_status = 'canceling' WHERE id = ? AND sub_status IS NOT NULL`, a.id); return { ok: true }; }
   if (path === '/plan/resume') { await run(env, `UPDATE accounts SET sub_status = 'active' WHERE id = ? AND sub_status = 'canceling'`, a.id); return { ok: true }; }
-  if (path === '/payg') {
-    if (b.on) {
-      if (!b.accept) throw fail('Please agree to automatic card charges.');
-      if (!(await bill.listCards(env, a)).length) throw fail('Add a card first.');
-    } else await bill.chargeOwed(env, a);
-    await run(env, 'UPDATE accounts SET payg = ? WHERE id = ?', b.on ? 1 : 0, a.id);
+  if (path === '/topup') return bill.topup(env, a, b);
+  if (path === '/payg') return bill.autoTopup(env, a, b);
+  if (path === '/trusted/add') {
+    await limit(env, 'trusted:' + a.id, 20, 36e5);
+    const phone = phone10(b.phone);
+    if (!phone) throw fail('Enter a valid US or Canada number.');
+    if ((await first(env, 'SELECT COUNT(*) c FROM trusted WHERE account_id = ?', a.id)).c >= 3) throw fail('You can have up to 3 trusted numbers.');
+    const r = await run(env, 'INSERT OR IGNORE INTO trusted (phone, account_id, name, created) VALUES (?,?,?,?)', phone, a.id, oneLine(b.name, 40), Date.now());
+    if (!r.meta.changes) throw fail('That number is already a trusted number.');
+    return { ok: true };
+  }
+  if (path === '/trusted/remove') {
+    await env.DB.batch([stmt(env, 'DELETE FROM drafts WHERE phone = ? AND account_id = ?', phone10(b.phone), a.id), stmt(env, 'DELETE FROM trusted WHERE phone = ? AND account_id = ?', phone10(b.phone), a.id)]);
     return { ok: true };
   }
   if (path === '/logout') { await run(env, 'DELETE FROM tokens WHERE hash = ?', await sha((request.headers.get('Authorization') || '').replace('Bearer ', ''))); return { ok: true }; }

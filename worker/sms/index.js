@@ -58,7 +58,7 @@ export default {
         const s = await settings(env);
         ctx.waitUntil(poke(env));
         return json({ plans: await all(env, 'SELECT id, type, name, price_cents, credits, blurb FROM plans WHERE active = 1 ORDER BY type, sort, price_cents'),
-          payg: s.payg_enabled === '1' ? { rate: Number(s.payg_rate_cents) } : null, mms: Number(s.mms_credits), gsm: Number(s.gsm_chars), uni: Number(s.uni_chars), free: Number(s.free_credits), number: s.sms_number, terms: TERMS_VERSION });
+          payg: s.payg_enabled === '1' ? { rate: Number(s.payg_rate_cents), min: Number(s.topup_min_cents) } : null, mms: Number(s.mms_credits), gsm: Number(s.gsm_chars), uni: Number(s.uni_chars), free: Number(s.free_credits), number: s.sms_number, terms: TERMS_VERSION });
       }
       if (path.startsWith('/auth/') && request.method === 'POST') return json(await authRoutes(env, path, body, ip));
       if (path.startsWith('/admin/')) {
@@ -70,7 +70,7 @@ export default {
       // Everything here that changes something is a POST.
       if (request.method !== 'POST' && !['/me', '/groups', '/contacts', '/broadcasts', '/billing'].includes(path)) throw fail('Not found', 404);
       const out = await portalRoutes(env, request, a, path, url, body);
-      if (path === '/broadcasts/create' || path === '/buy') ctx.waitUntil(poke(env));
+      if (path === '/broadcasts/create' || path === '/buy' || path === '/topup') ctx.waitUntil(poke(env));
       return json(out);
     } catch (e) {
       if (!e.status) console.error(e.stack || e.message);

@@ -21,9 +21,8 @@ export const phone10 = (v) => {
 };
 
 export const DEFAULTS = {
-  payg_enabled: '0', payg_rate_cents: '3',   // price of one credit on pay-as-you-go, in cents
-  payg_threshold_cents: '1000',              // the card is charged whenever this much is owed
-  payg_max_days: '30',                       // ...or when the oldest unpaid usage is this old
+  payg_enabled: '0', payg_rate_cents: '3',   // pay as you go is prepaid: price of one credit, in cents
+  topup_min_cents: '1000',                   // smallest amount that can be added at once
   mms_credits: '5', free_credits: '0', stripe_pk: '',
   gsm_chars: '153', uni_chars: '67',           // characters per credit, as our provider counts them: basic English / Hebrew, emoji and the rest
   sms_number: '',                            // the one number everything is sent from (10 digits)

@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   name TEXT NOT NULL, org TEXT NOT NULL, phone TEXT, status TEXT NOT NULL DEFAULT 'active', verified INTEGER NOT NULL DEFAULT 0,
   stripe_customer TEXT, default_pm TEXT,
   monthly_credits INTEGER NOT NULL DEFAULT 0, purchased_credits INTEGER NOT NULL DEFAULT 0,
-  payg INTEGER NOT NULL DEFAULT 0, owed_cents INTEGER NOT NULL DEFAULT 0, owed_since INTEGER, payg_retry INTEGER NOT NULL DEFAULT 0,
+  payg INTEGER NOT NULL DEFAULT 0, reload_cents INTEGER NOT NULL DEFAULT 1000, owed_cents INTEGER NOT NULL DEFAULT 0, owed_since INTEGER, payg_retry INTEGER NOT NULL DEFAULT 0,
   plan_id TEXT, plan_name TEXT, sub_price INTEGER, sub_credits INTEGER, sub_status TEXT, period_end INTEGER, sub_fails INTEGER NOT NULL DEFAULT 0, sub_retry INTEGER NOT NULL DEFAULT 0,
   terms_version TEXT, terms_at INTEGER, terms_ip TEXT, created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, account_id TEXT NOT NULL, kind TEXT NOT NULL, expires INTEGER NOT NULL);
@@ -24,10 +24,14 @@ CREATE TABLE IF NOT EXISTS optouts (phone TEXT PRIMARY KEY, at INTEGER NOT NULL)
 CREATE TABLE IF NOT EXISTS group_blocks (group_id TEXT NOT NULL, phone TEXT NOT NULL, PRIMARY KEY (group_id, phone));
 CREATE TABLE IF NOT EXISTS broadcasts (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, body TEXT NOT NULL, image_url TEXT, targets TEXT NOT NULL, send_at INTEGER NOT NULL,
   status TEXT NOT NULL, recipients INTEGER NOT NULL DEFAULT 0, credits_each INTEGER NOT NULL DEFAULT 0, from_monthly INTEGER NOT NULL DEFAULT 0, from_purchased INTEGER NOT NULL DEFAULT 0,
-  from_payg INTEGER NOT NULL DEFAULT 0, payg_cents INTEGER NOT NULL DEFAULT 0, period_end INTEGER, sent INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, error TEXT, created INTEGER NOT NULL);
+  from_payg INTEGER NOT NULL DEFAULT 0, payg_cents INTEGER NOT NULL DEFAULT 0, period_end INTEGER, sent INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, error TEXT, created INTEGER NOT NULL,
+  fee INTEGER NOT NULL DEFAULT 0, reply_to TEXT);
 CREATE INDEX IF NOT EXISTS broadcasts_a ON broadcasts (account_id, created);
 CREATE INDEX IF NOT EXISTS broadcasts_s ON broadcasts (status, send_at);
 CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, broadcast_id TEXT, account_id TEXT, phone TEXT NOT NULL, body TEXT, image_url TEXT, status TEXT NOT NULL DEFAULT 'queued', claimed INTEGER, tries INTEGER NOT NULL DEFAULT 0, error TEXT);
 CREATE INDEX IF NOT EXISTS messages_s ON messages (status, id);
 CREATE INDEX IF NOT EXISTS messages_b ON messages (broadcast_id, status);
 CREATE TABLE IF NOT EXISTS inbound (id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT UNIQUE, from_phone TEXT, to_phone TEXT, body TEXT, media_url TEXT, action TEXT, at INTEGER NOT NULL);
+-- Phones allowed to send by texting our number (up to 3 per account, each on one account only), and the message each is confirming.
+CREATE TABLE IF NOT EXISTS trusted (phone TEXT PRIMARY KEY, account_id TEXT NOT NULL, name TEXT, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS drafts (phone TEXT PRIMARY KEY, account_id TEXT NOT NULL, body TEXT NOT NULL, image_url TEXT, group_id TEXT, choices TEXT, fee INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);

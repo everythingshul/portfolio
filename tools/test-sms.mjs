@@ -26,7 +26,7 @@ await api('/auth/login', { email: 'a@example.com', password: pw.replace(/.$/, '0
 
 // admin pricing
 const A = 'admin-pass';
-await api('/admin/settings', { sms_number: '(800) 555-0199', payg_enabled: 1, stripe_pk: 'pk_test_abc', payg_rate_cents: 3, payg_threshold_cents: 100 }, A);
+await api('/admin/settings', { sms_number: '(800) 555-0199', payg_enabled: 1, stripe_pk: 'pk_test_abc', payg_rate_cents: 3, topup_min_cents: 1000 }, A);
 await api('/admin/plans', { type: 'onetime', name: 'Starter', price_cents: 1000, credits: 100, active: true }, A);
 await api('/admin/plans', { type: 'monthly', name: 'Basic', price_cents: 2000, credits: 500, active: true }, A);
 await api('/admin/overview', null, 'nope', 401);
@@ -96,20 +96,26 @@ await api('/plan/cancel', {}, token);
 const before = world.charges.length;
 me = await renew(); assert.equal(me.sub_status, null); assert.equal(me.monthly, 0); assert.equal(world.charges.length, before);
 
-// pay as you go: accrues under the threshold, charges over it, nothing sent if the card fails
+// pay as you go is prepaid: $10 at least, and automatic top-up charges before sending
+const creditsNow = async () => { const x = (await api('/me', null, token)).account; return x.monthly + x.purchased; };
 db.prepare('UPDATE accounts SET purchased_credits = 0 WHERE email = ?').run('a@example.com');
-await api('/payg', { on: true, accept: true }, token);
+await api('/topup', { amount_cents: 999, accept: true }, token, 400);
+await api('/topup', { amount_cents: 1000 }, token, 400);
+await api('/topup', { amount_cents: 1000, accept: true }, token);
+assert.equal(await creditsNow(), 333); assert.equal(world.charges.at(-1).amount, 1000);
+db.prepare('UPDATE accounts SET purchased_credits = 0 WHERE email = ?').run('a@example.com');
 world.texts.length = 0;
-await api('/broadcasts/create', { groups: [gid], body: 'payg' }, token); await t.drain();
-assert.equal((await api('/me', null, token)).account.owed, 3);
-await api('/admin/settings', { payg_threshold_cents: 50, payg_rate_cents: 60 }, A);
-world.decline = true; world.texts.length = 0;
+await api('/broadcasts/create', { groups: [gid], body: 'no money' }, token, 402);
+await api('/payg', { on: true, amount_cents: 500, accept: true }, token, 400);
+await api('/payg', { on: true, amount_cents: 1500, accept: true }, token);
+world.decline = true;
 await api('/broadcasts/create', { groups: [gid], body: 'declined' }, token); await t.drain();
 assert.equal(world.texts.length, 0); assert.equal(one("SELECT status FROM broadcasts ORDER BY created DESC LIMIT 1").status, 'failed');
 world.decline = false;
 await api('/broadcasts/create', { groups: [gid], body: 'paid' }, token); await t.drain();
-assert.equal(world.texts.length, 1); assert.equal(world.charges.at(-1).amount, 63);
-assert.equal((await api('/me', null, token)).account.owed, 0);
+assert.equal(world.texts.length, 1); assert.equal(world.charges.at(-1).amount, 1500);
+assert.equal(await creditsNow(), 499);
+await api('/payg', { on: false }, token);
 
 // counting as the provider does: 67 a credit with Hebrew, 153 without, pictures cost the text plus 5
 const count = async (body, extra = {}) => (await api('/compose', { numbers: ['8455550201'], body, ...extra }, token)).each;
@@ -140,4 +146,38 @@ const acct = (await api('/admin/accounts', null, A)).accounts.find((a) => a.emai
 await api('/admin/account', { id: acct.id, add_credits: 10 }, A);
 await api('/admin/account', { id: acct.id, status: 'suspended' }, A);
 await api('/broadcasts/create', { groups: [gid], body: 'no' }, token, 403);
+// sending by text from a trusted number
+const boss = '8455550900';
+await api('/trusted/add', { phone: '(845) 555-0900', name: 'Gabbai' }, token);
+await api('/trusted/add', { phone: boss }, token, 400);
+const aid = one("SELECT id FROM accounts WHERE email = 'a@example.com'").id;
+db.prepare("UPDATE accounts SET status = 'active', verified = 1, monthly_credits = 0, purchased_credits = 100 WHERE id = ?").run(aid);
+const say = async (text) => { world.texts.length = 0; await incoming(boss, text); return world.texts.filter((x) => x.to === boss).map((x) => x.message); };
+let got = await say('Mincha at 6:15 today');
+const groupCount = (await api('/groups', null, token)).groups.filter((g) => g.members).length;
+if (groupCount > 1) got = await say('1'); 
+assert.match(got[0], /It will use (\d+) credits\. Reply SEND, or NO to cancel\./);
+const quoted = Number(got[0].match(/use (\d+) credits/)[1]);
+assert.equal(await creditsNow(), 100);                       // nothing charged before SEND
+assert.match((await say('no'))[0], /Canceled/); assert.equal(await creditsNow(), 100);
+assert.match((await say('send'))[0], /Nothing is waiting/);
+got = await say('Cancel the shiur tonight please');           // a sentence, not the STOP word
+if (groupCount > 1) got = await say('1');
+const q2 = Number(got[0].match(/use (\d+) credits/)[1]);
+got = await say('SNED'); const q3 = Number(got[0].match(/\((\d+) credits\)/)[1]); assert.ok(q3 > q2);
+got = await say('Send');
+const conf = world.texts.map((x) => x.message).find((m) => /Sending to .* now/.test(m));
+assert.equal(Number(conf.match(/(\d+) credits used/)[1]), q3);
+assert.equal(100 - await creditsNow(), q3);
+assert.ok(world.texts.some((x) => x.message === 'Shul A: Cancel the shiur tonight please'));
+assert.match((await say('send'))[0], /Nothing is waiting/);
+db.prepare('UPDATE accounts SET purchased_credits = 0 WHERE id = ?').run(aid);
+got = await say('Another one'); if (groupCount > 1) got = await say('1');
+assert.match((await say('SEND'))[0], /Not enough credits/);
+for (const p of ['8455550901', '8455550902']) await api('/trusted/add', { phone: p }, token);
+await api('/trusted/add', { phone: '8455550903' }, token, 400);
+await api('/trusted/remove', { phone: boss }, token);
+assert.equal((await api('/me', null, token)).trusted.length, 2);
+console.log('quoted', quoted, groupCount, 'groups');
+
 console.log('All texting tests passed.');

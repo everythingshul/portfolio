@@ -17,7 +17,7 @@
       const names = { number: 'Sending number (Pricing, Settings)', sending: 'Sending (SMS_API_KEY)', webhook: 'Incoming texts (SMS_WEBHOOK_SECRET)', cards: 'Card charges (main site Stripe key)', email: 'Emails (main site Brevo key)' };
       const missing = Object.keys(names).filter((k) => !d.ready[k]);
       frame('overview', `${missing.length ? `<div class="note bad">Still to set up: ${missing.map((k) => names[k]).join(', ')}.</div>` : ''}
-        ${stats([[num(t.accounts), 'accounts'], [num(t.sent), 'texts sent'], [num(t.queued), 'waiting to send'], [money(t.revenue), 'collected'], [money(t.owed), 'pay-as-you-go owed'], [u ? (u.creditsRemaining != null ? num(u.creditsRemaining) : '$' + u.balanceRemaining) : '—', 'left at SimpleSender']])}`);
+        ${stats([[num(t.accounts), 'accounts'], [num(t.sent), 'texts sent'], [num(t.queued), 'waiting to send'], [money(t.revenue), 'collected'], [u ? (u.creditsRemaining != null ? num(u.creditsRemaining) : '$' + u.balanceRemaining) : '—', 'left at SimpleSender']])}`);
     },
     async pricing() {
       const [{ settings: s }, { plans }] = await Promise.all([call('settings'), call('plans')]);
@@ -28,7 +28,7 @@
         <label class="check"><input type="checkbox" name="active"${p.active === 0 ? '' : ' checked'} /><span>Offered</span></label><button class="btn-line">${p.id ? 'Save' : 'Add package'}</button></form>`;
       frame('pricing', `<h1>Packages</h1><p class="fine">A new price applies to new purchases; current subscribers keep theirs.</p>${plans.map(planForm).join('<hr style="border-color:var(--rule);margin-top:16px">')}<h2>New package</h2>${planForm({})}
         <h2>Settings</h2><form class="narrow" id="sf"><label for="s-on">Pay as you go</label><select id="s-on" name="payg_enabled"><option value="1">Offered</option><option value="0"${s.payg_enabled === '1' ? '' : ' selected'}>Off</option></select>
-        ${input('payg_rate_cents', 'Pay-as-you-go price per credit (cents)', s.payg_rate_cents)}${input('payg_threshold_cents', 'Charge the card when this much is owed (cents)', s.payg_threshold_cents)}${input('payg_max_days', 'Or after this many days', s.payg_max_days)}
+        ${input('payg_rate_cents', 'Pay-as-you-go price per credit (cents)', s.payg_rate_cents)}${input('topup_min_cents', 'Smallest amount a customer can add (cents)', s.topup_min_cents)}
         ${input('sms_number', 'Sending number', s.sms_number, 'type="tel"')}${input('gsm_chars', 'Characters per credit, English', s.gsm_chars)}${input('uni_chars', 'Characters per credit, Hebrew and emoji', s.uni_chars)}${input('mms_credits', 'Extra credits for a picture (on top of the text)', s.mms_credits)}${input('free_credits', 'Free credits for new accounts', s.free_credits)}<button class="btn" type="submit">Save settings</button></form>`);
       on('.plan-row', 'submit', async (f) => { const v = Object.fromEntries(new FormData(f)); await call('plans', { ...v, id: f.dataset.id, price_cents: Math.round(Number(v.price) * 100), active: !!v.active }); toast('Saved.'); await views.pricing(); });
       on('#sf', 'submit', async (f) => { await call('settings', Object.fromEntries(new FormData(f))); toast('Saved.'); });
@@ -36,7 +36,7 @@
     async accounts() {
       const { accounts } = await call('accounts');
       frame('accounts', `<h1>Accounts</h1>${table(['Account', 'Groups', 'Credits', 'Sent', ''], accounts.map((a) => `<tr><td><b>${esc(a.org)}</b><br>${esc(a.name)}<br><span class="fine">${esc(a.email)} ${esc(a.phone || '')}${a.verified ? '' : ' · email not confirmed'}${a.status === 'suspended' ? ' · SUSPENDED' : ''}</span></td><td>${esc(a.groups || '—')}</td>
-        <td>${num(a.monthly_credits + a.purchased_credits)}<br><span class="fine">${esc(a.plan_name || '')}${a.payg ? ' PAYG ' + money(a.owed_cents) : ''}</span></td><td>${num(a.sent)}</td><td><button class="mini" data-credit="${a.id}">Add credits</button>${a.verified ? '' : ` <button class="mini" data-verify="${a.id}">Confirm email</button>`} <button class="mini" data-status="${a.id}" data-to="${a.status === 'active' ? 'suspended' : 'active'}">${a.status === 'active' ? 'Suspend' : 'Restore'}</button></td></tr>`))}`);
+        <td>${num(a.monthly_credits + a.purchased_credits)}<br><span class="fine">${esc(a.plan_name || '')}${a.payg ? ' auto top-up' : ''}</span></td><td>${num(a.sent)}</td><td><button class="mini" data-credit="${a.id}">Add credits</button>${a.verified ? '' : ` <button class="mini" data-verify="${a.id}">Confirm email</button>`} <button class="mini" data-status="${a.id}" data-to="${a.status === 'active' ? 'suspended' : 'active'}">${a.status === 'active' ? 'Suspend' : 'Restore'}</button></td></tr>`))}`);
       const act = async (body) => { await call('account', body); toast('Done.'); await views.accounts(); };
       on('[data-credit]', 'click', async (b) => { const n = prompt('How many credits to add? (a minus number takes away)'); if (n) await act({ id: b.dataset.credit, add_credits: Number(n) }); });
       on('[data-verify]', 'click', (b) => act({ id: b.dataset.verify, verify: true }));

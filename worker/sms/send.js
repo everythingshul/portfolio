@@ -1,6 +1,7 @@
 // The send queue (run by the Durable Object in index.js) and the incoming-text webhook.
 import { id, all, first, run, stmt, settings, phone10, fullText, creditsFor, clean, oneLine, fail, email, safeEqual, hex } from './lib.js';
 import { reserve, refund } from './billing.js';
+import { handleSender, sentText } from './bytext.js';
 
 const PER_RUN = 20;   // free plan: at most 50 outside calls per run
 
@@ -12,6 +13,7 @@ export const audienceSql = `SELECT c.phone AS phone FROM members m JOIN contacts
   UNION SELECT value AS phone FROM json_each(?2, '$.n') WHERE value NOT IN (SELECT phone FROM optouts)`;
 
 async function start(env, b) {
+  if (b.reply_to) b.group_name = (await first(env, 'SELECT name FROM groups WHERE id = ?', JSON.parse(b.targets).g[0]))?.name || 'your group';
   const claim = await run(env, `UPDATE broadcasts SET status = 'preparing', send_at = ? WHERE id = ? AND status = 'scheduled'`, Date.now(), b.id);
   if (!claim.meta.changes) return;
   const a = await first(env, 'SELECT * FROM accounts WHERE id = ?', b.account_id);
@@ -22,13 +24,15 @@ async function start(env, b) {
     const n = (await first(env, `SELECT COUNT(*) c FROM (${audienceSql})`, a.id, b.targets)).c;
     if (!n) throw fail('Nobody to send to.');
     const text = fullText(a.org, b.body), each = creditsFor(s, text, b.image_url);
-    const from = await reserve(env, a.id, n * each, `Sent to ${n} ${n === 1 ? 'person' : 'people'}, ${each} each: “${b.body.length > 40 ? b.body.slice(0, 40) + '…' : b.body}”`);
+    const from = await reserve(env, a.id, n * each + b.fee, `Sent to ${n} ${n === 1 ? 'person' : 'people'}, ${each} each${b.fee ? `, plus ${b.fee} for texting it in` : ''}: “${b.body.length > 40 ? b.body.slice(0, 40) + '…' : b.body}”`);
     await env.DB.batch([
-      stmt(env, `UPDATE broadcasts SET status = 'sending', recipients = ?, credits_each = ?, from_monthly = ?, from_purchased = ?, from_payg = ?, payg_cents = ?, period_end = ? WHERE id = ?`, n, each, from.monthly, from.purchased, from.payg, from.cents, from.period_end, b.id),
+      stmt(env, `UPDATE broadcasts SET status = 'sending', recipients = ?, credits_each = ?, from_monthly = ?, from_purchased = ?, period_end = ? WHERE id = ?`, n, each, from.monthly, from.purchased, from.period_end, b.id),
+      ...(b.reply_to ? [stmt(env, 'INSERT INTO messages (phone, body) VALUES (?, ?)', b.reply_to, sentText(b.group_name, n * each + b.fee))] : []),
       stmt(env, `INSERT INTO messages (broadcast_id, account_id, phone, body, image_url) SELECT ?3, ?1, phone, ?4, ?5 FROM (${audienceSql}) LIMIT ?6`, a.id, b.targets, b.id, text, b.image_url, n),
     ]);
   } catch (e) {
     await run(env, `UPDATE broadcasts SET status = 'failed', error = ? WHERE id = ?`, e.message, b.id);
+    if (b.reply_to) await run(env, 'INSERT INTO messages (phone, body) VALUES (?, ?)', b.reply_to, `Not sent. ${e.message}`);
     await email(env, a.email, 'Your text message was not sent', [e.message], { label: 'Open your portal', url: `${env.SITE_URL}/sms/portal/` });
   }
 }
@@ -72,7 +76,7 @@ export async function tick(env) {
   for (const b of await all(env, `SELECT * FROM broadcasts b WHERE status = 'sending' AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.broadcast_id = b.id AND m.status IN ('queued','sending')) LIMIT 3`)) {
     const c = await first(env, `SELECT SUM(status = 'sent') sent, SUM(status = 'failed') failed, MAX(error) error FROM messages WHERE broadcast_id = ?`, b.id);
     const done = await run(env, `UPDATE broadcasts SET status = ?, sent = ?, failed = ?, error = ? WHERE id = ? AND status = 'sending'`, c.sent ? 'sent' : 'failed', c.sent || 0, c.failed || 0, c.error, b.id);
-    if (done.meta.changes && c.failed) await refund(env, b, c.failed);
+    if (done.meta.changes && c.failed) await refund(env, b, c.failed, c.sent ? 0 : b.fee);
   }
   if (again.length) return Date.now() + 30000;
   if (await first(env, `SELECT 1 x FROM messages WHERE status = 'queued' LIMIT 1`)) return Date.now() + 1000;
@@ -97,10 +101,16 @@ async function join(env, g, phone) {
   await reply(env, phone, `${g.org}: You joined ${g.name}.${g.welcome ? ' ' + g.welcome : ''} Msg & data rates may apply. Reply STOP to end all, or STOP ${g.keyword} to leave this list. HELP for help.`);
 }
 
-export async function handleText(env, from, body) {
+export async function handleText(env, from, body, media = '', voice = false) {
   const words = body.toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
   const [w, w2] = words;
   const group = (kw) => first(env, 'SELECT g.*, a.org FROM groups g JOIN accounts a ON a.id = g.account_id WHERE g.keyword = ? AND a.status = ?', kw || '', 'active');
+  // A trusted number is writing messages to send, so only a short command counts as one ("Cancel tonight's class" does not).
+  const sender = await first(env, 'SELECT t.phone, a.id, a.org, a.status, a.verified, a.monthly_credits, a.purchased_credits, a.payg FROM trusted t JOIN accounts a ON a.id = t.account_id WHERE t.phone = ?', from);
+  if (sender) {
+    const handled = await handleSender(env, sender, { from, body, media, voice, words });
+    if (handled !== null) return handled;
+  }
   if (STOP.includes(w)) {
     const g = w2 && await group(w2);
     if (g) {
@@ -147,7 +157,9 @@ export async function webhook(env, request) {
   if (!ins.meta.changes) return { ok: true, repeat: true };
   // Never let one phone run up automatic replies.
   const recent = (await first(env, 'SELECT COUNT(*) c FROM inbound WHERE from_phone = ? AND at > ?', from, Date.now() - 36e5)).c;
-  const action = recent > 10 && !STOP.includes(body.trim().toUpperCase()) ? '' : await handleText(env, from, body);
+  const most = (await first(env, 'SELECT 1 x FROM trusted WHERE phone = ?', from)) ? 60 : 10;
+  const media = (Array.isArray(m.mediaUrl) ? m.mediaUrl : [m.mediaUrl]).find((u) => /^https:\/\//.test(u || '')) || '';
+  const action = recent > most && !STOP.includes(body.trim().toUpperCase()) ? '' : await handleText(env, from, body, oneLine(media, 1000), !!m.isVoiceNote);
   if (action) await run(env, 'UPDATE inbound SET action = ? WHERE sid = ?', action, sid);
   return { ok: true };
 }

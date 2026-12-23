@@ -12,7 +12,9 @@ Pages: `/sms/` (public), `/sms/portal/` (customers), `/sms/admin/` (owner). This
 - One number for everyone; every text starts with the organization name. A shortcode belongs to one group system-wide.
 - STOP ends everything; STOP <shortcode> leaves one group; START, HELP. Incoming texts are visible only in the admin.
 - 1 credit = 1 text part per person (160 basic / 70 with Hebrew or emoji); pictures cost a set number of credits.
-- Monthly credits expire each period; package credits do not. Order spent: monthly, package, pay as you go.
+- Monthly credits expire each period; package credits do not. Order spent: monthly, then prepaid and package credits.
+- Pay as you go is prepaid ($10 minimum, a setting). Optional automatic top-up charges the card when a message needs more credits than are left.
+- Sending by text (`bytext.js`): up to 3 trusted numbers per account text a message, pick a group if there is more than one, and reply SEND (or NO; CANCEL also works while a message is waiting). Charged only when sent, including the texts back and forth.
 - "Sent" means SimpleSender accepted it (their API reports no delivery receipts).
 - US and Canada numbers only.
 

@@ -52,13 +52,13 @@ async function ownCard(env, a, pm) {
 }
 export async function setDefaultCard(env, a, pm) {
   await ownCard(env, a, pm);
-  await run(env, 'UPDATE accounts SET default_pm = ?, payg_retry = 0 WHERE id = ?', pm, a.id);
+  await run(env, 'UPDATE accounts SET default_pm = ? WHERE id = ?', pm, a.id);
   return { ok: true };
 }
 export async function removeCard(env, a, pm) {
   await ownCard(env, a, pm);
   const left = (await listCards(env, a)).filter((c) => c.id !== pm);
-  if (!left.length && (a.payg || a.owed_cents > 0 || a.sub_status === 'active')) throw fail('Keep at least one card while you have a monthly plan, pay-as-you-go or a balance due.');
+  if (!left.length && (a.payg || a.sub_status === 'active')) throw fail('Keep at least one card while you have a monthly plan or automatic top-up.');
   await stripe(env, `/payment_methods/${pm}/detach`, {});
   if (a.default_pm === pm) await run(env, 'UPDATE accounts SET default_pm = ? WHERE id = ?', left[0]?.id || null, a.id);
   return { ok: true };
@@ -78,15 +78,13 @@ export async function fulfill(env, payId) {
   const now = Date.now();
   const pending = `EXISTS (SELECT 1 FROM payments WHERE id = ? AND status = 'pending')`;
   const q = [];
-  if (p.kind === 'onetime') {
+  if (p.kind === 'onetime' || p.kind === 'topup') {
     q.push(stmt(env, `UPDATE accounts SET purchased_credits = purchased_credits + ? WHERE id = ? AND ${pending}`, p.credits, p.account_id, p.id));
   } else if (p.kind === 'subscription') {
     const a = await first(env, 'SELECT * FROM accounts WHERE id = ?', p.account_id);
     const renewal = a.plan_id === p.plan_id && a.sub_status && a.period_end && a.period_end <= now + 36e5 && a.period_end > now - 7 * 864e5;
     q.push(stmt(env, `UPDATE accounts SET monthly_credits = ?, plan_id = ?, plan_name = ?, sub_price = ?, sub_credits = ?, sub_status = CASE WHEN ? = 1 AND sub_status = 'canceling' THEN 'canceling' ELSE 'active' END, period_end = ?, sub_fails = 0, sub_retry = 0 WHERE id = ? AND ${pending}`,
       p.credits, p.plan_id, p.plan_name, p.amount_cents, p.credits, renewal ? 1 : 0, addMonth(renewal ? a.period_end : now), p.account_id, p.id));
-  } else if (p.kind === 'payg') {
-    q.push(stmt(env, `UPDATE accounts SET owed_cents = MAX(0, owed_cents - ?), owed_since = CASE WHEN owed_cents <= ? THEN NULL ELSE ? END, payg_retry = 0 WHERE id = ? AND ${pending}`, p.amount_cents, p.amount_cents, now, p.account_id, p.id));
   }
   if (p.credits) q.push(stmt(env, `INSERT INTO ledger (account_id, delta, reason, at) SELECT ?, ?, ?, ? WHERE ${pending}`, p.account_id, p.credits, p.description, now, p.id));
   q.push(stmt(env, `UPDATE payments SET status = 'paid', params = NULL WHERE id = ? AND status = 'pending'`, p.id));
@@ -144,58 +142,73 @@ export async function confirmPurchase(env, a, payId) {
   return { paid: p.status === 'paid' };
 }
 
-export async function chargeOwed(env, a) {
-  if (a.owed_cents < 50) return;   // Stripe's smallest charge
-  await charge(env, a, { kind: 'payg', amount: a.owed_cents, offSession: true, description: 'Pay-as-you-go text messages' });
+// Pay as you go is prepaid: the customer adds money and it becomes credits straight away.
+async function addFunds(env, a, s, cents, extra) {
+  const credits = Math.floor(cents / Number(s.payg_rate_cents));
+  return charge(env, a, { kind: 'topup', amount: cents, credits, description: `Pay as you go: ${credits.toLocaleString('en-US')} credits`, ...extra });
+}
+const dollars = (s, v) => {
+  const cents = Math.round(Number(v)), min = Number(s.topup_min_cents);
+  if (!Number.isFinite(cents) || cents < min) throw fail(`The smallest amount is ${money(min)}.`);
+  if (cents > 500000) throw fail('The largest amount at once is $5,000.');
+  return cents;
+};
+export async function topup(env, a, b) {
+  const s = await settings(env);
+  if (s.payg_enabled !== '1') throw fail('Pay as you go is not offered right now.');
+  if (!b.accept) throw fail('Please accept that payments are non-refundable.');
+  return addFunds(env, a, s, dollars(s, b.amount_cents), { pm: b.card });
+}
+// Automatic top-up: when a message needs more credits than are left, the card is charged first.
+export async function autoTopup(env, a, b) {
+  const s = await settings(env);
+  if (!b.on) { await run(env, 'UPDATE accounts SET payg = 0 WHERE id = ?', a.id); return { ok: true }; }
+  if (s.payg_enabled !== '1') throw fail('Pay as you go is not offered right now.');
+  if (!b.accept) throw fail('Please agree to automatic charges.');
+  if (!(await listCards(env, a)).length) throw fail('Add a card first.', 402);
+  await run(env, 'UPDATE accounts SET payg = 1, reload_cents = ? WHERE id = ?', dollars(s, b.amount_cents), a.id);
+  return { ok: true };
 }
 
-// Takes credits for a send: monthly first, then purchased, then pay-as-you-go. Returns where they came from.
+export const autoOn = (a, s) => !!a.payg && s.payg_enabled === '1';
+
+// Takes credits for a send: monthly first, then purchased. Returns where they came from.
 export async function reserve(env, accountId, need, reason) {
   const s = await settings(env);
+  let charged = false;
   for (let tries = 0; tries < 4; tries++) {
     const a = await first(env, 'SELECT * FROM accounts WHERE id = ?', accountId);
-    const monthly = Math.min(need, a.monthly_credits), purchased = Math.min(need - monthly, a.purchased_credits), payg = need - monthly - purchased;
-    const cents = payg * Number(s.payg_rate_cents);
-    if (payg > 0) {
-      if (!a.payg || s.payg_enabled !== '1') throw fail(`Not enough credits: this needs ${need}, you have ${a.monthly_credits + a.purchased_credits}.`, 402);
-      // Never let more than the threshold sit unpaid: charge first, and send only if the card works.
-      const total = a.owed_cents + cents;
-      if (total > Number(s.payg_threshold_cents)) {
-        await charge(env, a, { kind: 'payg', amount: Math.max(50, total), offSession: true, description: 'Pay-as-you-go text messages' }).then(async (r) => { if (!r.paid) throw fail('The card charge is still processing. Try again shortly.', 402); });
-        // Paid in advance for this send.
-        const up = await run(env, 'UPDATE accounts SET monthly_credits = monthly_credits - ?, purchased_credits = purchased_credits - ? WHERE id = ? AND monthly_credits >= ? AND purchased_credits >= ?', monthly, purchased, a.id, monthly, purchased);
-        if (!up.meta.changes) throw fail('Your balance changed. Please try again.', 409);
-        await run(env, 'INSERT INTO ledger (account_id, delta, reason, at) VALUES (?,?,?,?)', a.id, -need, reason, Date.now());
-        return { monthly, purchased, payg, cents, period_end: a.period_end };
-      }
-      if (!(await listCards(env, a)).length) throw fail('Add a card to use pay-as-you-go.', 402);
+    const have = a.monthly_credits + a.purchased_credits;
+    if (need > have) {
+      if (!autoOn(a, s) || charged) throw fail(`Not enough credits: this needs ${need}, you have ${have}.`, 402);
+      const cents = Math.max(a.reload_cents, Number(s.topup_min_cents), Math.ceil((need - have) * Number(s.payg_rate_cents)));
+      const r = await addFunds(env, a, s, cents, { offSession: true });
+      if (!r.paid) throw fail('The card charge is still processing. Try again shortly.', 402);
+      charged = true;
+      continue;
     }
-    const up = await run(env, `UPDATE accounts SET monthly_credits = monthly_credits - ?, purchased_credits = purchased_credits - ?, owed_cents = owed_cents + ?, owed_since = CASE WHEN ? > 0 THEN COALESCE(owed_since, ?) ELSE owed_since END
-      WHERE id = ? AND monthly_credits = ? AND purchased_credits = ? AND owed_cents = ?`, monthly, purchased, cents, cents, Date.now(), a.id, a.monthly_credits, a.purchased_credits, a.owed_cents);
+    const monthly = Math.min(need, a.monthly_credits), purchased = need - monthly;
+    const up = await run(env, 'UPDATE accounts SET monthly_credits = monthly_credits - ?, purchased_credits = purchased_credits - ? WHERE id = ? AND monthly_credits = ? AND purchased_credits = ?',
+      monthly, purchased, a.id, a.monthly_credits, a.purchased_credits);
     if (up.meta.changes) {
       await run(env, 'INSERT INTO ledger (account_id, delta, reason, at) VALUES (?,?,?,?)', a.id, -need, reason, Date.now());
-      return { monthly, purchased, payg, cents, period_end: a.period_end };
+      return { monthly, purchased, period_end: a.period_end };
     }
   }
   throw fail('Your balance is busy. Please try again.', 409);
 }
 
-// Gives credits back for texts that did not go out.
-export async function refund(env, b, count) {
-  let left = count * b.credits_each;
-  if (!left) return;
+// Gives credits back for texts that did not go out (the texting conversation too, if nothing at all was sent).
+export async function refund(env, b, count, fee = 0) {
+  const total = count * b.credits_each + fee;
+  if (!total) return;
   const a = await first(env, 'SELECT * FROM accounts WHERE id = ?', b.account_id);
-  const s = await settings(env);
-  const rate = b.from_payg ? b.payg_cents / b.from_payg : Number(s.payg_rate_cents);
-  const payg = Math.min(left, b.from_payg); left -= payg;
-  const cents = Math.round(payg * rate), offOwed = Math.min(cents, a.owed_cents);
-  const asCredits = rate ? Math.floor((cents - offOwed) / rate) : 0;   // already charged: returned as credits
-  let purchased = Math.min(left, b.from_purchased); left -= purchased;
-  const monthly = a.period_end === b.period_end ? Math.min(left, b.from_monthly) : 0;
-  purchased += asCredits;
+  let purchased = Math.min(total, b.from_purchased);
+  const monthly = Math.min(total - purchased, b.from_monthly);
+  const back = a.period_end === b.period_end ? monthly : 0;   // monthly credits end with their month
   await env.DB.batch([
-    stmt(env, 'UPDATE accounts SET monthly_credits = monthly_credits + ?, purchased_credits = purchased_credits + ?, owed_cents = owed_cents - ? WHERE id = ?', monthly, purchased, offOwed, a.id),
-    stmt(env, 'INSERT INTO ledger (account_id, delta, reason, at) VALUES (?,?,?,?)', a.id, count * b.credits_each, `Returned: ${count} text(s) not sent`, Date.now()),
+    stmt(env, 'UPDATE accounts SET monthly_credits = monthly_credits + ?, purchased_credits = purchased_credits + ? WHERE id = ?', back, purchased, a.id),
+    stmt(env, 'INSERT INTO ledger (account_id, delta, reason, at) VALUES (?,?,?,?)', a.id, total, `Returned: ${count} text(s) not sent`, Date.now()),
   ]);
 }
 
@@ -226,12 +239,6 @@ export async function billingJobs(env) {
         } else console.error('renewal', e.message);
       }
     }
-  }
-  const o = await first(env, 'SELECT * FROM accounts WHERE owed_cents >= 50 AND payg_retry <= ? AND (owed_cents >= ? OR owed_since <= ?) LIMIT 1', now, Number(s.payg_threshold_cents), now - Number(s.payg_max_days) * 864e5);
-  if (o) {
-    worked = true;
-    await run(env, 'UPDATE accounts SET payg_retry = ? WHERE id = ?', now + 864e5, o.id);
-    try { await chargeOwed(env, o); } catch (e) { await email(env, o.email, 'We could not charge your card', [e.message, `Balance due: ${money(o.owed_cents)}. Please update your card to keep sending.`], portal); }
   }
   await run(env, 'DELETE FROM attempts WHERE at < ?', now - 864e5);
   await run(env, 'DELETE FROM tokens WHERE expires < ?', now);

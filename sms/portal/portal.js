@@ -185,8 +185,9 @@
         $('#c-each').textContent = num(e);
         $('#c-total').textContent = counting ? '…' : num(total);
         const short = total - have, payg = me.account.payg && me.pricing.payg_enabled;
-        $('#c-afterlabel').textContent = short > 0 ? (payg ? 'Billed pay as you go' : 'Credits missing') : 'Left after sending';
-        $('#c-after').textContent = counting ? '…' : short > 0 ? (payg ? money(short * me.pricing.rate) : num(short)) : num(have - total);
+        const charge = Math.max(me.account.reload, me.pricing.min, short * me.pricing.rate);
+        $('#c-afterlabel').textContent = short > 0 ? (payg ? 'Card charged first' : 'Credits missing') : 'Left after sending';
+        $('#c-after').textContent = counting ? '…' : short > 0 ? (payg ? money(charge) : num(short)) : num(have - total);
         $('#c-after').className = short > 0 && !payg ? 'warn' : '';
         $('#c-note').innerHTML = (stopped ? `${plural(stopped, 'number has', 'numbers have')} unsubscribed and will be skipped. ` : '') + (short > 0 && !payg && !counting ? '<a href="#billing">Get more credits</a>' : '');
         $('#go').textContent = `${draft.later ? 'Schedule' : 'Send'}${people && !counting ? ` to ${plural(people, 'person', 'people')}` : ''}`;
@@ -357,10 +358,10 @@
         const g = (Array.isArray(t) ? t : t.g || []).map((id) => groups.find((x) => x.id === id)?.name || 'a deleted group'), nums = t.n || [];
         return [...g, ...(nums.length > 3 ? [`${num(nums.length)} single numbers`] : nums.map(fmt))].join(', ');
       };
-      const used = (b) => (b.status === 'canceled' || (b.status === 'failed' && !b.sent && !b.failed) ? 0 : (b.recipients - (b.failed || 0)) * b.credits_each);
+      const used = (b) => (b.status === 'canceled' || (b.status === 'failed' && !b.sent) ? 0 : (b.recipients - (b.failed || 0)) * b.credits_each + (b.fee || 0));
       frame('history', `${title('History', 'Every message, who it went to and what it used.')}
         ${broadcasts.length ? broadcasts.map((b) => `<article class="panel msg"><header><span class="status ${b.status}">${label[b.status] || esc(b.status)}</span><time>${date(b.send_at)}</time></header>
-          <p class="text" dir="auto">${esc(b.body)}</p>${b.image_url ? '<p class="fine">With a picture</p>' : ''}<p class="fine" dir="auto">To ${esc(to(b))}</p>
+          <p class="text" dir="auto">${esc(b.body)}</p>${b.image_url ? '<p class="fine">With a picture</p>' : ''}${b.reply_to ? `<p class="fine">Sent by text from ${fmt(b.reply_to)}${b.fee && used(b) ? `. Includes ${plural(b.fee, 'credit')} for the texts back and forth.` : ''}</p>` : ''}<p class="fine" dir="auto">To ${esc(to(b))}</p>
           <dl><div><dt>${b.status === 'scheduled' ? 'People' : 'Sent'}</dt><dd>${b.status === 'scheduled' ? num(b.recipients) : `${num(b.sent)} of ${num(b.recipients)}`}</dd></div><div><dt>Credits each</dt><dd>${num(b.credits_each)}</dd></div><div><dt>${b.status === 'scheduled' ? 'Will use' : 'Credits used'}</dt><dd>${num(used(b))}</dd></div></dl>
           ${b.failed ? `<p class="fine">${plural(b.failed, 'text')} failed; those credits were returned.</p>` : ''}${b.error ? `<p class="fine warn">${esc(b.error)}</p>` : ''}
           ${b.status === 'scheduled' ? `<div class="actions"><button class="btn-line sm" data-cancel="${b.id}">Cancel this message</button></div>` : ''}</article>`).join('')
@@ -378,13 +379,15 @@
         ${mine ? '<p class="current">Your plan</p>' : `<button class="btn wide" data-buy="${x.id}">${x.type === 'monthly' ? (a.sub_status ? 'Switch to this' : 'Subscribe') : 'Buy'}</button>`}</div>`; };
       const list = (type) => d.plans.filter((x) => x.type === type);
       frame('billing', `${title('Billing', 'Your credits, cards and payments.')}
-        ${stats([[num(credits()), 'credits available'], [num(me.counts.used30), 'used in the last 30 days'], [num(a.monthly), 'monthly credits'], [num(a.purchased), 'package credits'], ...(a.payg || a.owed ? [[money(a.owed), 'pay-as-you-go balance']] : [])])}
+        ${stats([[num(credits()), 'credits available'], [num(me.counts.used30), 'used in the last 30 days'], [num(a.monthly), 'monthly credits'], [num(a.purchased), 'prepaid credits']])}
         <section class="panel"><h2>Cards on file</h2>${d.cards.length ? d.cards.map((c) => `<div class="cardrow"><div><b>${esc(c.brand)} ending ${esc(c.last4)}</b><small>Expires ${esc(c.exp)}${c.default ? ' · used for charges' : ''}</small></div><div class="actions">${c.default ? '' : `<button class="btn-line sm" data-def="${c.id}">Use for charges</button>`}<button class="btn-ghost sm danger" data-rm="${c.id}">Remove</button></div></div>`).join('') : '<p class="fine">No card saved yet.</p>'}
           <div class="row"><button class="btn-line sm" id="addcard">${icon('plus')}Add a card</button></div><div id="card-box"></div></section>
         ${a.plan ? `<section class="panel"><h2>Monthly plan</h2><p>${esc(a.plan)}, ${money(a.price)} a month. ${a.sub_status === 'canceling' ? `Ends ${date(a.period_end)}.` : `Renews ${date(a.period_end)}.`}</p><div class="row">${a.sub_status === 'canceling' ? '<button class="btn sm" id="resume">Resume plan</button>' : '<button class="btn-ghost sm danger" id="cancel">Cancel plan</button>'}</div></section>` : ''}
         ${list('monthly').length ? `<h2>Monthly plans</h2><p class="fine">Charged every month until you cancel. Unused monthly credits do not roll over. Switching charges the new plan now and replaces your monthly credits.</p><div class="plans">${list('monthly').map(plan).join('')}</div>` : ''}
         ${list('onetime').length ? `<h2>One-time packages</h2><div class="plans">${list('onetime').map(plan).join('')}</div>` : ''}
-        ${p.payg_enabled || a.payg ? `<section class="panel"><h2>Pay as you go</h2><p>${p.rate}¢ a credit after your credits run out. Your card is charged automatically once ${money(p.threshold)} is owed, or monthly.</p><div class="row"><button class="${a.payg ? 'btn-line' : 'btn'} sm" id="payg">${a.payg ? 'Turn off (charges any balance)' : 'Turn on pay as you go'}</button></div></section>` : ''}
+        ${p.payg_enabled ? `<section class="panel"><h2>Pay as you go</h2><p>Add money whenever you like, ${money(p.min)} or more. It becomes credits at ${p.rate}¢ each, and they do not expire.</p>
+          <form id="topup"><label for="amount">Amount in dollars</label><div class="addline"><input id="amount" type="number" min="${p.min / 100}" max="5000" step="1" value="${p.min / 100}" required /><button class="btn" type="submit">Add money</button></div><p class="fine" id="gets"></p></form>
+          <label class="check"><input type="checkbox" id="auto"${a.payg ? ' checked' : ''} /><span>Automatic top-up: if a message needs more credits than I have, charge my card ${money(Math.max(a.reload, p.min))} (more if the message needs it) and send.</span></label></section>` : ''}
         <section class="panel"><h2>Credit history</h2>${table(['Date', 'What happened', 'Credits'], d.ledger.map((x) => `<tr><td class="nowrap">${date(x.at)}</td><td dir="auto">${esc(x.reason)}</td><td class="${x.delta > 0 ? 'plus' : ''}">${x.delta > 0 ? '+' : ''}${num(x.delta)}</td></tr>`), 'Nothing yet.')}</section>
         <section class="panel"><h2>Payments</h2>${table(['Date', 'For', 'Amount', 'Status'], d.payments.map((x) => `<tr><td class="nowrap">${date(x.created)}</td><td>${esc(x.description)}</td><td>${money(x.amount_cents)}</td><td>${esc(x.status)}</td></tr>`), 'No payments yet.')}</section>`);
       const again = async (msg) => { if (msg) toast(msg); me = await call('/me'); header(); await views.billing(); };
@@ -406,16 +409,40 @@
       });
       on('#cancel', 'click', async () => { if (!await confirmBox('Cancel your plan?', 'It stays active until the end of the paid month. There are no refunds.', 'Cancel plan', true)) return; await call('/plan/cancel', {}); await again('Your plan will not renew.'); });
       on('#resume', 'click', async () => { await call('/plan/resume', {}); await again('Your plan will renew.'); });
-      on('#payg', 'click', async () => {
-        if (!a.payg && !await confirmBox('Turn on pay as you go?', `You authorize automatic, non-refundable charges to your card for what you use, at ${p.rate}¢ a credit.`, 'Turn on')) return;
-        await call('/payg', { on: !a.payg, accept: true }); await again('Saved.');
+      const gets = () => { const v = Math.round(Number($('#amount').value) * 100); $('#gets').textContent = v >= p.min ? `${num(Math.floor(v / p.rate))} credits` : `The smallest amount is ${money(p.min)}.`; };
+      if ($('#amount')) { gets(); $('#amount').addEventListener('input', gets); }
+      on('#topup', 'submit', async () => {
+        if (!d.cards.length) throw new Error('Add a card first.');
+        const cents = Math.round(Number($('#amount').value) * 100);
+        if (!await confirmBox('Add money?', `Your card is charged <b>${money(cents)}</b> once for ${num(Math.floor(cents / p.rate))} credits. Payments are non-refundable.`, `Pay ${money(cents)}`)) return;
+        let r = await call('/topup', { amount_cents: cents, accept: true });
+        if (r.client_secret) {
+          const stripe = await stripeJs((await call('/cards/setup', {})).pk);
+          const res = await stripe.handleNextAction({ clientSecret: r.client_secret });
+          if (res.error) throw new Error(res.error.message);
+          r = await call('/buy/confirm', { payment_id: r.payment_id });
+        }
+        await again(r.paid ? 'Thank you. Your credits are ready.' : 'Your payment is processing.');
+      });
+      on('#auto', 'change', async (el) => {
+        const on_ = el.checked, cents = Math.max(p.min, Math.round(Number($('#amount').value) * 100) || 0);
+        el.checked = !on_;
+        if (on_ && !await confirmBox('Turn on automatic top-up?', `When a message needs more credits than you have, your card is charged <b>${money(cents)}</b> (more if the message needs it). This includes messages sent by text from your trusted numbers. Charges are non-refundable.`, 'Turn on')) return;
+        await call('/payg', { on: on_, amount_cents: cents, accept: true }); await again('Saved.');
       });
     },
 
     async account() {
       const a = me.account;
       frame('account', `${title('Account', esc(a.email))}<section class="panel narrow"><form id="pf">${field('name', 'Your name', 'text', `required value="${esc(a.name)}"`)}${field('org', 'Organization name (shown on every text)', 'text', `required maxlength="40" dir="auto" value="${esc(a.org)}"`)}<div class="row"><button class="btn" type="submit">Save</button></div></form></section>
+        <section class="panel narrow"><h2>Send by text</h2><p>Up to 3 trusted numbers can send by texting your message${me.number ? ` to <b>${fmt(me.number)}</b>` : ' to our number'}. We reply with the cost, and it goes out after you reply SEND.</p>
+          <p class="fine">Nothing is charged unless it is sent. A sent one also uses credits for the texts back and forth.</p>
+          ${me.trusted.map((t) => `<div class="cardrow"><div><b>${fmt(t.phone)}</b><small>${esc(t.name || '')}</small></div><button class="btn-ghost sm danger" data-untrust="${t.phone}">Remove</button></div>`).join('')}
+          ${me.trusted.length < 3 ? `<form id="trust">${field('tphone', 'Mobile number', 'tel', 'required')}${field('tname', 'Whose it is (optional)', 'text', 'maxlength="40" dir="auto"')}<div class="row"><button class="btn-line" type="submit">${icon('plus')}Add trusted number</button></div></form>` : ''}</section>
         <p><a href="../terms.html">Terms</a> · <a href="../privacy.html">Privacy</a></p>`);
+      const again = async (msg) => { toast(msg); me = await call('/me'); await views.account(); };
+      on('#trust', 'submit', async (f) => { const v = vals(f); await call('/trusted/add', { phone: v.tphone, name: v.tname }); await again('Added.'); });
+      on('[data-untrust]', 'click', async (b) => { if (!await confirmBox('Remove this number?', 'It can no longer send by text.', 'Remove', true)) return; await call('/trusted/remove', { phone: b.dataset.untrust }); await again('Removed.'); });
       on('#pf', 'submit', async (f) => { await call('/profile', vals(f)); me = await call('/me'); toast('Saved.'); });
     },
   };

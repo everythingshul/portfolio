@@ -247,7 +247,7 @@ and footer.
    on invoice, quote, payment, customer and ledger lists, and a label bar on the invoice, customer and ledger-entry windows. Manage them in
    Billing -> Labels. Admin file/PDF links are opened with a fetch that sends the password header (a plain link can not).
 
-11. **Group texting** (`/sms/`, `/sms/portal/`, `/sms/admin/`): its own Worker `worker/sms/` (D1 `everythingshul-sms`, one Durable Object, free plan) sending through SimpleSender from one shared number. It borrows Stripe, Brevo and the admin password from the chat Worker through `worker/chat/shared.js` (service binding), so deploy the chat Worker first. Public pages come from `tools/build_sms.py`; tests are `node tools/test-sms.mjs`; setup and rules are in worker/sms/README.md.
+11. **Group texting** (`/sms/`, `/sms/portal/`, `/sms/admin/`): its own Worker `worker/sms/` (D1 `everythingshul-sms`, one Durable Object, free plan) sending through SimpleSender from one shared number. It borrows Stripe, Brevo and the admin password from the chat Worker through `worker/chat/shared.js` (service binding), so deploy the chat Worker first. Public pages come from `tools/build_sms.py`; tests are `node tools/test-sms.mjs`; setup and rules are in worker/sms/README.md. The `/sms` pages are light (`sms.css` overrides the colors) because the owner found them too dark; the rest of the site stays dark.
 
 ## Deploying
 

@@ -8,7 +8,7 @@ export async function adminRoutes(env, method, path, url, b) {
     let upstream = null;
     if (env.SMS_API_KEY) try { const r = await fetch(`${env.SMS_API_BASE}/v1/messages/credits`, { headers: { Authorization: `Bearer ${env.SMS_API_KEY}` } }); if (r.ok) upstream = await r.json(); } catch { /* shown as unknown */ }
     return { upstream, totals: await first(env, `SELECT (SELECT COUNT(*) FROM accounts) accounts, (SELECT COUNT(*) FROM messages WHERE status = 'sent') sent, (SELECT COUNT(*) FROM messages WHERE status = 'queued') queued,
-      (SELECT COALESCE(SUM(amount_cents),0) FROM payments WHERE status = 'paid') revenue, (SELECT COALESCE(SUM(owed_cents),0) FROM accounts) owed`),
+      (SELECT COALESCE(SUM(amount_cents),0) FROM payments WHERE status = 'paid') revenue`),
       ready: { number: !!(await settings(env)).sms_number, sending: !!env.SMS_API_KEY, webhook: !!env.SMS_WEBHOOK_SECRET, ...(env.MAIN ? await env.MAIN.ready() : { cards: !!env.STRIPE_SECRET_KEY, email: !!env.BREVO_API_KEY }) } };
   }
   if (path === '/admin/settings' && method === 'GET') return { settings: await settings(env) };
@@ -18,7 +18,7 @@ export async function adminRoutes(env, method, path, url, b) {
       if (b[k] == null) continue;
       if (k === 'sms_number') { const v = phone10(b[k]); if (b[k] && !v) throw fail('Enter a US or Canada number.'); out[k] = v; }
       else if (k === 'stripe_pk') { const v = oneLine(b[k], 200); if (v && !/^pk_(live|test)_[A-Za-z0-9]+$/.test(v)) throw fail('The publishable key starts with pk_.'); out[k] = v; }
-      else out[k] = String(int(b[k], k === 'gsm_chars' || k === 'uni_chars' ? 1 : k === 'mms_credits' ? 0 : k === 'payg_rate_cents' || k === 'payg_max_days' ? 1 : k === 'payg_threshold_cents' ? 50 : 0, 1e7, k.replace(/_/g, ' ')));
+      else out[k] = String(int(b[k], k === 'gsm_chars' || k === 'uni_chars' ? 1 : k === 'mms_credits' ? 0 : k === 'payg_rate_cents' ? 1 : k === 'topup_min_cents' ? 50 : 0, 1e7, k.replace(/_/g, ' ')));
     }
     if (Object.keys(out).length) await env.DB.batch(Object.entries(out).map(([k, v]) => stmt(env, 'INSERT INTO settings (k, v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', k, v)));
     return { ok: true };
@@ -32,7 +32,7 @@ export async function adminRoutes(env, method, path, url, b) {
     else await run(env, 'INSERT INTO plans (type, name, price_cents, credits, blurb, active, sort, id) VALUES (?,?,?,?,?,?,?,?)', ...p, id());
     return { ok: true };
   }
-  if (path === '/admin/accounts') return { accounts: await all(env, `SELECT a.id, a.email, a.name, a.org, a.phone, a.status, a.verified, a.monthly_credits, a.purchased_credits, a.payg, a.owed_cents, a.plan_name, a.sub_status, a.created,
+  if (path === '/admin/accounts') return { accounts: await all(env, `SELECT a.id, a.email, a.name, a.org, a.phone, a.status, a.verified, a.monthly_credits, a.purchased_credits, a.payg, a.plan_name, a.sub_status, a.created,
     (SELECT COALESCE(SUM(sent),0) FROM broadcasts b WHERE b.account_id = a.id) sent, (SELECT group_concat(COALESCE(keyword, name), ', ') FROM groups g WHERE g.account_id = a.id) groups FROM accounts a ORDER BY created DESC LIMIT 500`) };
   if (path === '/admin/account') {
     const a = await first(env, 'SELECT id FROM accounts WHERE id = ?', b.id || '');
