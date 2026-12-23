@@ -17,6 +17,7 @@
       const names = { number: 'Sending number (Pricing, Settings)', sending: 'Sending (SMS_API_KEY)', webhook: 'Incoming texts (SMS_WEBHOOK_SECRET)', cards: 'Card charges (main site Stripe key)', email: 'Emails (main site Brevo key)' };
       const missing = Object.keys(names).filter((k) => !d.ready[k]);
       frame('overview', `${missing.length ? `<div class="note bad">Still to set up: ${missing.map((k) => names[k]).join(', ')}.</div>` : ''}
+        <p>Last incoming delivery from SimpleSender: ${d.hook ? `<b>${esc(d.hook.what)}</b>, ${date(d.hook.at)}` : '<b>none yet</b>. Set the webhook there to <code>' + esc(window.SMS_API) + '/hook/sms</code>'}</p>
         ${stats([[num(t.accounts), 'accounts'], [num(t.sent), 'texts sent'], [num(t.queued), 'waiting to send'], [money(t.revenue), 'collected'], [u ? (u.creditsRemaining != null ? num(u.creditsRemaining) : '$' + u.balanceRemaining) : '—', 'left at SimpleSender']])}`);
     },
     async pricing() {

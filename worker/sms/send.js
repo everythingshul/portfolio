@@ -140,18 +140,22 @@ export async function handleText(env, from, body, media = '', voice = false) {
 }
 
 // SimpleSender POSTs {messageSid, from, to, body, numMedia, mediaUrl, ...} and signs the raw body with HMAC-SHA256.
+// Remembers what happened to the latest delivery (never its contents), so a setup problem can be seen.
+const hookNote = (env, what) => run(env, 'INSERT OR REPLACE INTO settings (k, v) VALUES (?, ?)', 'hook_last', JSON.stringify({ at: Date.now(), what }));
+
 export async function webhook(env, request) {
   const raw = await request.text();
   if (!env.SMS_WEBHOOK_SECRET) throw fail('Webhook is not set up.', 503);
   const got = (request.headers.get('X-SimpleSender-Signature') || '').replace(/^sha256=/i, '').trim();
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.SMS_WEBHOOK_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(raw));
-  if (!safeEqual(got.toLowerCase(), hex(mac)) && !safeEqual(got, btoa(String.fromCharCode(...new Uint8Array(mac))))) throw fail('Bad signature', 401);
+  if (!safeEqual(got.toLowerCase(), hex(mac)) && !safeEqual(got, btoa(String.fromCharCode(...new Uint8Array(mac))))) { await hookNote(env, got ? 'Refused: the signing secret does not match' : 'Refused: it came without a signature'); throw fail('Bad signature', 401); }
   const m = JSON.parse(raw);
   const from = phone10(m.from), body = clean(m.body, 1600);
   const ours = (await settings(env)).sms_number;
   // Only texts to our number count (the provider account may have others).
-  if (!from || from === ours || (ours && phone10(m.to) && phone10(m.to) !== ours)) return { ok: true };
+  if (!from || from === ours || (ours && phone10(m.to) && phone10(m.to) !== ours)) { await hookNote(env, !from ? 'Ignored: no US or Canada sender number' : 'Ignored: it was not sent to your texting number'); return { ok: true }; }
+  await hookNote(env, 'Received');
   const sid = oneLine(m.messageSid, 100) || id();
   const ins = await run(env, 'INSERT OR IGNORE INTO inbound (sid, from_phone, to_phone, body, media_url, at) VALUES (?,?,?,?,?,?)', sid, from, oneLine(m.to, 20), body, oneLine(Array.isArray(m.mediaUrl) ? m.mediaUrl.join(' ') : m.mediaUrl, 1000), Date.now());
   if (!ins.meta.changes) return { ok: true, repeat: true };
