@@ -757,17 +757,14 @@ html.no-motion .project::before { transform: none !important; }
 .toc li::marker { color: var(--ink-3); }
 
 
-/* The header's way into group texting. Amber, so it stands apart from the blue everywhere else. */
+/* The header's way into group texting: a blue outline, two lines. */
 .sms-cta { display: flex; flex-direction: column; align-items: center; justify-content: center; flex: none; min-height: 48px; padding: 6px 18px; border-radius: 8px;
-  background: linear-gradient(105deg, #ffb020 0%, #ffd25c 45%, #ffb020 75%); background-size: 220% 100%; color: #1a1204; text-align: center; line-height: 1.2;
-  box-shadow: 0 0 0 0 rgba(255, 184, 48, 0.55), 0 6px 22px rgba(255, 176, 32, 0.28); animation: sms-shine 3.2s ease-in-out infinite, sms-ring 2.2s ease-out infinite; transition: transform 0.2s; }
+  border: 1.5px solid var(--cyan); background: rgba(37, 169, 234, 0.08); color: #fff; text-align: center; line-height: 1.2; transition: background 0.2s; }
 .sms-cta b { font-weight: 700; font-size: 0.95rem; white-space: nowrap; }
-.sms-cta small { font-size: 0.76rem; font-weight: 600; letter-spacing: 0.02em; }
-.sms-cta:hover { color: #1a1204; transform: translateY(-2px); }
+.sms-cta small { font-size: 0.76rem; font-weight: 600; letter-spacing: 0.02em; color: var(--cyan-ink); }
+.sms-cta:hover { color: #fff; background: rgba(37, 169, 234, 0.2); }
 .sms-cta:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 .sms-cta + .nav-cta { margin-left: 0; }
-@keyframes sms-shine { 0%, 40% { background-position: 100% 0; } 100% { background-position: -20% 0; } }
-@keyframes sms-ring { 0% { box-shadow: 0 0 0 0 rgba(255, 184, 48, 0.55), 0 6px 22px rgba(255, 176, 32, 0.28); } 70%, 100% { box-shadow: 0 0 0 12px rgba(255, 184, 48, 0), 0 6px 22px rgba(255, 176, 32, 0.28); } }
 @media (max-width: 1100px) { .navbar .nav-links { gap: 18px; } }
 @media (max-width: 960px) { .navbar .nav-cta .btn { display: none; } }
 @media (max-width: 720px) {
@@ -782,4 +779,4 @@ html.no-motion .project::before { transform: none !important; }
   .navbar .sms-cta { padding: 5px 8px; }
   .sms-cta b { font-size: 0.72rem; }
 }
-@media (prefers-reduced-motion: reduce) { .sms-cta { animation: none; transition: none; } }
+@media (prefers-reduced-motion: reduce) { .sms-cta { transition: none; } }
