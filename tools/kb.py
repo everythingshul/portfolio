@@ -151,7 +151,7 @@ add('availability', ['taking new', 'taking on', 'accepting', 'available', 'avail
 # ---------------------------------------------------------------- contact / support / handoff
 add('contact', ['contact', 'contact info', 'contact information', 'email', 'e-mail', 'email address', 'reach', 'reach you', 'how do i reach', 'how can i contact', 'get in touch', 'get a hold of', 'write to', 'message the team', 'contact page', 'contact form', 'send a message', 'send an email', 'your email', 'gmail'],
     "The best way is the contact page or email: everythingshul@gmail.com. We usually reply within 1 to 2 business days. I can also pass your message to the team right here.", l=['contact', 'mail'], c=[TEAM, 'No thanks'], p=1)
-add('phone', ['phone number', 'phone', 'telephone', 'call you', 'give you a call', 'can i call', 'text you', 'sms', 'text message', 'whatsapp', 'whatsapp number', 'cell', 'mobile number', 'fax', 'hotline', 'call center', 'voicemail', 'dial'],
+add('phone', ['phone number', 'phone', 'telephone', 'call you', 'give you a call', 'can i call', 'text you', 'whatsapp', 'whatsapp number', 'cell', 'mobile number', 'fax', 'hotline', 'call center', 'voicemail', 'dial'],
     "We don't publish a phone number here. Email works best, and I can pass your message and request for a call to the team. Want to do that?", a='handoff', p=1)
 add('social', ['instagram', 'facebook', 'twitter', 'x.com', 'linkedin', 'tiktok', 'youtube', 'social media', 'follow you', 'follow', 'newsletter', 'subscribe', 'mailing list', 'updates by email', 'telegram', 'pinterest', 'snapchat'],
     "I don't have social links or a newsletter to share. Email is the best way to reach the team: everythingshul@gmail.com.", l=['mail', 'contact'], c=[TEAM, 'What do you build?'])
@@ -334,8 +334,18 @@ add('thanks_team', ['thank the team', 'tell the team thanks', 'great service', '
 OFFER = dict(a='offer', c=[TEAM, 'No thanks'])
 add('need_gemach', ['gemach', 'gemachs', 'tzedakah fund', 'tzedaka fund', 'charity fund', 'free loan', 'free loan society', 'hachnasas kallah', 'hachnosas kallah', 'bikur cholim', 'chesed fund', 'chesed organization', 'loan fund', 'aid fund', 'relief fund'],
     "A fund like that is the kind of thing we build custom for. Tell the team how it runs today and what you'd like it to do. For a closely related example, see Kipas Hair BP, our gift-card assistance platform.", l=['p:kipashairbp'], **OFFER)
-add('need_text_blast', ['text blast', 'text blasts', 'sms blast', 'sms blasts', 'bulk sms', 'bulk texts', 'text message donors', 'text our members', 'send texts', 'mass text', 'mass texting', 'text reminders', 'sms reminders', 'send sms'],
-    "I don't have text blasts listed for our platforms. Mamudem does support SMS ticket sales. For anything else by text, the team can tell you what's possible. Want me to ask?", l=['p:mamudem'], **OFFER)
+# Group texting is our own service at /sms: state only what that page says (prices are set in its admin, so none here).
+SMS = dict(l=['sms', 'smsportal'], c=['How does texting work?', TEAM])
+add('need_text_blast', ['text blast', 'text blasts', 'sms blast', 'sms blasts', 'bulk sms', 'bulk texts', 'text message donors', 'text our members', 'send texts', 'mass text', 'mass texts', 'mass texting', 'mass sms', 'group text', 'group texting', 'group sms', 'text reminders', 'sms reminders', 'send sms', 'sms', 'texting', 'text message', 'text messages', 'text my shul', 'text the shul', 'broadcast', 'simplesender'],
+    "Yes! Everything Shul Texting sends one message to your whole shul, organization or business. Add your people, put them in groups, and send now or later. You can start free.", p=1, **SMS)
+add('sms_how', ['how does texting work', 'how do i send a mass text', 'how to send a text blast', 'how do i send texts'],
+    "Create an account, add or upload your contacts, sort them into groups, then write your message and send it now or schedule it. You see how many credits it uses before you send.", p=2, **SMS)
+add('sms_join', ['shortcode', 'short code', 'keyword to join', 'join a group by text', 'text to join', 'sign up by text'],
+    "Each group can have its own shortcode. People text it to our number to join, and reply STOP any time to leave.", p=1, **SMS)
+add('sms_bytext', ['send by text', 'send from my phone', 'send from a flip phone', 'trusted number', 'trusted numbers', 'send without a computer'],
+    "Yes. Add up to 3 trusted numbers to your account. From one of them, text your message to our number, check the cost we reply with, and reply SEND.", p=1, **SMS)
+add('sms_price', ['texting price', 'texting prices', 'sms price', 'sms pricing', 'texting cost', 'cost per text', 'how much is texting', 'how much are texts', 'how much per text', 'texting plans', 'sms plans', 'credits'],
+    "Texting is priced in credits: monthly plans, one-time packages or prepaid pay as you go. The current prices are on the texting page.", p=2, **SMS)
 add('need_online_giving', ['online giving', 'online donation page', 'donate button', 'donation form', 'give online', 'giving page', 'accept donations on our website', 'donation page', 'donate online', 'online donations', 'donation link', 'donor portal'],
     "I don't want to promise a feature I can't confirm. DRM manages donors and charges, and Fundraise Wall handles live donations. For an online giving page, the team can tell you what they'd build. Want me to ask?", l=['p:drm', 'p:fundraise'], **OFFER)
 add('need_portal', ['portal', 'member portal', 'customer portal', 'login for members', 'members login', 'self service', 'self-service', 'members area', "member's area", 'private area', 'account for each', 'each family log in', 'families log in'],

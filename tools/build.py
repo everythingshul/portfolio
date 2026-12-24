@@ -260,6 +260,14 @@ def index_html():
   </div>
 </section>
 
+<section id="texting" class="cta">
+  <div class="container">
+    <h2>Mass texting for your shul.</h2>
+    <p>Reach your whole list, or just a few people, in English or Hebrew. People join a group by texting your shortcode, you send now or schedule it, and trusted phones can send by text. Start free.</p>
+    <div class="actions"><a href="sms/" class="btn">See how it works</a><a href="sms/portal/#signup" class="btn-line">Start free</a></div>
+  </div>
+</section>
+
 <section id="process" class="process">
   <div class="container process-grid">
     <h2>From first conversation to day-to-day support.</h2>

@@ -16,8 +16,8 @@
   const T = (name, extra) => { try { if (window.esTrack) window.esTrack('ch', name, extra ? { x: extra } : undefined); } catch (e) { /* ignore */ } };
 
   const onHome = !!document.getElementById('work');
-  const AVATAR = 'assets/chesky.svg';
-  const TEAM_AVATAR = 'assets/favicon-32.png';
+  const AVATAR = '/assets/chesky.svg';
+  const TEAM_AVATAR = '/assets/favicon-32.png';
   const TEAM = 'Connect me with the team';
   const MAIN = ['What do you build?', 'Show me your work', 'How does it work?', TEAM];
   const STORE = 'es-chat-v2';
@@ -126,11 +126,12 @@
   };
 
   /* ====================================================================== links, chips, replies */
-  const hrefs = { contact: 'contact.html', mail: `mailto:${EMAIL}`, work: onHome ? '#work' : 'index.html#work', process: onHome ? '#process' : 'index.html#process', about: onHome ? '#about' : 'index.html#about', top: onHome ? '#top' : 'index.html' };
+  const root = location.pathname.startsWith('/sms/') ? '/' : '';   // the texting pages sit in a folder
+  const hrefs = { contact: `${root}contact.html`, mail: `mailto:${EMAIL}`, work: onHome ? '#work' : `${root}index.html#work`, process: onHome ? '#process' : `${root}index.html#process`, about: onHome ? '#about' : `${root}index.html#about`, top: onHome ? '#top' : `${root}index.html`, sms: '/sms/', smsportal: '/sms/portal/#signup' };
   const linkFor = (code) => {
-    if (code.startsWith('p:')) { const id = code.slice(2); return { label: `See ${KB.projects[id].name} on this page`, href: onHome ? `#${id}` : `index.html#${id}` }; }
+    if (code.startsWith('p:')) { const id = code.slice(2); return { label: `See ${KB.projects[id].name} on this page`, href: onHome ? `#${id}` : `${root}index.html#${id}` }; }
     if (code.startsWith('v:')) { const id = code.slice(2); return { label: `Visit ${KB.projects[id].name}`, href: KB.projects[id].url, external: true }; }
-    const labels = { contact: 'Contact page', mail: EMAIL, work: 'Our work', process: 'See the process', about: 'About', top: 'Back to top' };
+    const labels = { contact: 'Contact page', mail: EMAIL, work: 'Our work', process: 'See the process', about: 'About', top: 'Back to top', sms: 'Group texting', smsportal: 'Start free' };
     return { label: labels[code], href: hrefs[code] };
   };
   const looksLikeOffer = (text) => /want me to (ask|pass)|connect you|pass (it|your)/i.test(text);
@@ -356,7 +357,7 @@
     "That one's above my pay grade. I stick to Everything Shul questions, plus a few jokes and games on the side.",
     "Hmm, I don't have an answer for that, and I'd rather not guess. Ask me about our work, or try a joke or a game!",
   ];
-  const ON_TOPIC = /\b(you|your|yours|we|our|us|shul|shuls|organi[sz]ations?|donors?|donations?|tickets?|platforms?|sites?|software|projects?|price|cost|team|help|build|built|custom|nonprofits?|charit(?:y|ies)|members?|events?|dinners?|fundrais\w*|apps?|systems?|database|website|email|contact|quote|support|developers?)\b/;
+  const ON_TOPIC = /\b(you|your|yours|we|our|us|shul|shuls|organi[sz]ations?|donors?|donations?|tickets?|platforms?|sites?|software|projects?|price|cost|team|help|build|built|custom|nonprofits?|charit(?:y|ies)|members?|events?|dinners?|fundrais\w*|apps?|systems?|database|website|email|contact|quote|support|developers?|sms|text(?:s|ing)?)\b/;
   const isRandomQuestion = (text) => { const t = norm(text); return t.trim().split(' ').length >= 3 && !ON_TOPIC.test(t); };
 
   /* ====================================================================== what the team has taught him */

@@ -21,7 +21,7 @@ def page(path, title, desc, body, scripts=''):
 {re.sub(r'\s*<a [^>]*class="sms-cta">.*?</a>', '', rooted(build.NAV))}
 {body}
 {rooted(build.footer())}
-{scripts}<script src="/js/main.js"></script>
+{scripts}{build.chat_scripts().replace('src="js/', 'src="/js/')}<script src="/js/main.js"></script>
 </body>
 </html>
 '''
@@ -31,7 +31,7 @@ LANDING = '''<header class="sms-hero">
   <div class="container">
     <div>
       <h1>One text. Your whole list.</h1>
-      <p>Send a message to everyone in your shul, organization or business at once. It reaches smartphones and simple phones alike, with no app to install.</p>
+      <p>Send a message to everyone in your shul, organization or business at once, or to just a few people. It reaches smartphones and simple phones alike, with no app to install.</p>
       <div class="actions"><a class="btn" href="portal/#signup">Create an account</a><a class="btn-line" href="portal/#login">Sign in</a></div>
       <p class="fine" id="free"></p>
     </div>
@@ -48,9 +48,19 @@ LANDING = '''<header class="sms-hero">
 <section class="band"><div class="container">
   <h2>How it works</h2>
   <div class="cols">
-    <div><h3>Add your people</h3><p>Upload a spreadsheet or paste numbers, then sort them into groups. People can also join by texting your shortcode to <span data-number>our number</span>.</p></div>
-    <div><h3>Write your message</h3><p>See how many people will get it and how many credits it uses before you press send. Add a picture if you like.</p></div>
+    <div><h3>Add your people</h3><p>Upload a spreadsheet or paste numbers, then sort them into groups. People can also join by texting your shortcode to <span data-number>our number</span>. You can send to single numbers too.</p></div>
+    <div><h3>Write your message</h3><p>Write in English or Hebrew. The credit count updates as you type, so you know the cost before you press send. Add a picture if you like.</p></div>
     <div><h3>Send now or later</h3><p>Send right away or pick a day and time. Your history shows what went out and what did not.</p></div>
+  </div>
+</div></section>
+
+<section class="band" id="by-text"><div class="container">
+  <h2>Send from your phone</h2>
+  <p>No computer needed. Choose up to three trusted numbers, and they can send by texting <span data-number>our number</span>.</p>
+  <div class="cols">
+    <div><h3>Text your message</h3><p>Send it from a trusted phone, just as you want people to get it. If you have more than one group, we ask which.</p></div>
+    <div><h3>Check the cost</h3><p>We reply with how many credits it will use, including the texts back and forth.</p></div>
+    <div><h3>Reply SEND</h3><p>It goes out. Reply NO to cancel, and nothing is charged.</p></div>
   </div>
 </div></section>
 
@@ -65,7 +75,7 @@ LANDING = '''<header class="sms-hero">
 
 <section class="band" id="pricing"><div class="container">
   <h2>Pricing</h2>
-  <div id="plans"><p>Monthly plans, one-time packages and pay as you go. Sign up to see current prices.</p></div>
+  <div id="plans"><p>Monthly plans, one-time packages and prepaid pay as you go. Sign up to see current prices.</p></div>
 </div></section>
 
 <section class="band"><div class="container">
