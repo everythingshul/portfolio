@@ -89,6 +89,24 @@ async function nextNumber(env, kind) {
   return (kind === 'quote' ? s.quote_prefix : s.invoice_prefix) + String(row.n).padStart(int(s.invoice_pad, 0, 12), '0');
 }
 
+// The number customers see on invoices, quotes, receipts and emails: random, so it says nothing about how many jobs there are.
+// `number` (consecutive) is for you only. Older invoices that were already sent keep the number the customer has seen.
+async function randomPublicNumber(env) {
+  for (let n = 0; n < 12; n++) {
+    const b = crypto.getRandomValues(new Uint32Array(1))[0];
+    const num = String(1000000 + (b % 9000000));
+    if (!(await one(env, 'SELECT id FROM invoices WHERE public_number = ?', num))) return num;
+  }
+  return String(Date.now()).slice(-9);
+}
+async function ensurePublicNumber(env, inv) {
+  if (!inv || inv.public_number) return inv;
+  const num = inv.sent_at ? inv.number : await randomPublicNumber(env);
+  await run(env, `UPDATE invoices SET public_number = ? WHERE id = ? AND public_number = ''`, num, inv.id);
+  return { ...inv, public_number: num };
+}
+export const publicNumber = (i) => (i && (i.public_number || i.number)) || '';
+
 /* ------------------------------------------------------------------ totals */
 export function calc(lines, opts) {
   opts = opts || {};
@@ -293,9 +311,10 @@ export async function saveInvoice(env, b) {
   } else {
     id = uid();
     const number = b.number ? line1(b.number, 30) : await nextNumber(env, kind);
-    stmts.push(st(env, `INSERT INTO invoices (id, kind, number, customer_id, status, issue_date, due_date, currency, subtotal, discount_type, discount_value, discount_cents, tax_rate, tax_cents, total, paid, notes, terms, title, online_pay, token, source, created, updated)
-                        VALUES (?,?,?,?, 'draft', ?,?,?,?,?,?,?,?,?,?, 0, ?,?,?,?,?, ?,?,?)`,
-      id, kind, number, customer.id, issue, due, currency, t.subtotal, dtype, dval, t.discount_cents, taxRate, t.tax_cents, t.total, notes, terms, title, onlinePay, secretToken(), clean(b.source, 40), now, now));
+    const publicNo = await randomPublicNumber(env);
+    stmts.push(st(env, `INSERT INTO invoices (id, kind, number, customer_id, status, issue_date, due_date, currency, subtotal, discount_type, discount_value, discount_cents, tax_rate, tax_cents, total, paid, notes, terms, title, online_pay, token, source, created, updated, public_number)
+                        VALUES (?,?,?,?, 'draft', ?,?,?,?,?,?,?,?,?,?, 0, ?,?,?,?,?, ?,?,?, ?)`,
+      id, kind, number, customer.id, issue, due, currency, t.subtotal, dtype, dval, t.discount_cents, taxRate, t.tax_cents, t.total, notes, terms, title, onlinePay, secretToken(), clean(b.source, 40), now, now, publicNo));
     stmts.push(logAct(env, { customer_id: customer.id, invoice_id: id, type: kind, text: `${kind === 'quote' ? 'Quote' : 'Invoice'} ${number} created as a draft` }));
   }
   lines.forEach((l, i) => stmts.push(st(env, 'INSERT INTO invoice_lines (invoice_id, pos, description, qty, unit_cents, taxable) VALUES (?,?,?,?,?,?)', id, i, l.description, l.qty, l.unit_cents, l.taxable)));
@@ -305,7 +324,7 @@ export async function saveInvoice(env, b) {
 }
 
 export async function getInvoice(env, id) {
-  const inv = await one(env, 'SELECT * FROM invoices WHERE id = ?', id);
+  const inv = await ensurePublicNumber(env, await one(env, 'SELECT * FROM invoices WHERE id = ?', id));
   if (!inv) throw fail('Not found', 404);
   const lines = await all(env, 'SELECT description, qty, unit_cents, taxable FROM invoice_lines WHERE invoice_id = ? ORDER BY pos', id);
   const payments = await all(env, 'SELECT * FROM payments WHERE invoice_id = ? ORDER BY received_at', id);
@@ -329,7 +348,7 @@ export async function listInvoices(env, p) {
   if (p.customer) { where.push('i.customer_id = ?'); args.push(p.customer); }
   if (validDate(p.from)) { where.push('i.issue_date >= ?'); args.push(p.from); }
   if (validDate(p.to)) { where.push('i.issue_date <= ?'); args.push(p.to); }
-  if (p.q) { where.push(`(i.number LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' OR c.org LIKE ? ESCAPE '\\')`); const l = like(p.q); args.push(l, l, l); }
+  if (p.q) { where.push(`(i.number LIKE ? ESCAPE '\\' OR i.public_number LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' OR c.org LIKE ? ESCAPE '\\')`); const l = like(p.q); args.push(l, l, l, l); }
   const limit = int(p.limit || 200, 1, 500), offset = int(p.offset || 0, 0, 1e6);
   const rows = await all(env, `SELECT i.*, c.name AS customer_name, c.org AS customer_org, c.email AS customer_email FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
     WHERE ${where.join(' AND ')} ORDER BY i.issue_date DESC, i.created DESC LIMIT ${limit} OFFSET ${offset}`, ...args);
@@ -543,8 +562,8 @@ export async function exportData(env, kind, from, to) {
       rows: rows.map((p) => [new Date(p.received_at).toISOString().slice(0, 10), p.number, p.org || p.name, dollarsOf(p.amount_cents), p.method, p.ref, p.note]) };
   }
   const rows = await all(env, `SELECT i.*, c.name, c.org, c.email FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id WHERE i.issue_date >= ? AND i.issue_date <= ? ORDER BY i.issue_date, i.number`, f, t);
-  return { name: 'Invoices', cols: [{ h: 'Type' }, { h: 'Number' }, { h: 'Customer' }, { h: 'Email' }, { h: 'Status' }, { h: 'Issue date', t: 'date' }, { h: 'Due date', t: 'date' }, { h: 'Subtotal', t: 'money' }, { h: 'Discount', t: 'money' }, { h: 'Tax', t: 'money' }, { h: 'Total', t: 'money' }, { h: 'Paid', t: 'money' }, { h: 'Balance', t: 'money' }, { h: 'Currency' }],
-    rows: rows.map((i) => { const d = decorate(i); return [i.kind, i.number, i.org || i.name, i.email, d.state, i.issue_date, i.due_date, dollarsOf(i.subtotal), dollarsOf(i.discount_cents), dollarsOf(i.tax_cents), dollarsOf(i.total), dollarsOf(i.paid), dollarsOf(d.balance), (i.currency || '').toUpperCase()]; }) };
+  return { name: 'Invoices', cols: [{ h: 'Type' }, { h: 'Number (private)' }, { h: 'Customer sees' }, { h: 'Customer' }, { h: 'Email' }, { h: 'Status' }, { h: 'Issue date', t: 'date' }, { h: 'Due date', t: 'date' }, { h: 'Subtotal', t: 'money' }, { h: 'Discount', t: 'money' }, { h: 'Tax', t: 'money' }, { h: 'Total', t: 'money' }, { h: 'Paid', t: 'money' }, { h: 'Balance', t: 'money' }, { h: 'Currency' }],
+    rows: rows.map((i) => { const d = decorate(i); return [i.kind, i.number, i.public_number || i.number, i.org || i.name, i.email, d.state, i.issue_date, i.due_date, dollarsOf(i.subtotal), dollarsOf(i.discount_cents), dollarsOf(i.tax_cents), dollarsOf(i.total), dollarsOf(i.paid), dollarsOf(d.balance), (i.currency || '').toUpperCase()]; }) };
 }
 
 /* ------------------------------------------------------------------ import (Wix and other CSVs; the page maps the columns) */
@@ -705,7 +724,7 @@ export async function listPayments(env, p) {
   if (validDate(p.from)) { where.push(`date(p.received_at / 1000 - ${tzs}, 'unixepoch') >= ?`); args.push(p.from); }
   if (validDate(p.to)) { where.push(`date(p.received_at / 1000 - ${tzs}, 'unixepoch') <= ?`); args.push(p.to); }
   if (p.method) { where.push('p.method = ?'); args.push(p.method); }
-  if (p.q) { where.push(`(i.number LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' OR c.org LIKE ? ESCAPE '\\')`); const l = like(p.q); args.push(l, l, l); }
+  if (p.q) { where.push(`(i.number LIKE ? ESCAPE '\\' OR i.public_number LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' OR c.org LIKE ? ESCAPE '\\')`); const l = like(p.q); args.push(l, l, l, l); }
   const rows = await all(env, `SELECT p.*, i.number AS invoice_number, c.name AS customer_name, c.org AS customer_org FROM payments p LEFT JOIN invoices i ON i.id = p.invoice_id LEFT JOIN customers c ON c.id = p.customer_id
     WHERE ${where.join(' AND ')} ORDER BY p.received_at DESC LIMIT 500`, ...args);
   const sum = await one(env, `SELECT COALESCE(SUM(p.amount_cents),0) AS s, COUNT(*) AS n FROM payments p LEFT JOIN invoices i ON i.id = p.invoice_id LEFT JOIN customers c ON c.id = p.customer_id WHERE ${where.join(' AND ')}`, ...args);

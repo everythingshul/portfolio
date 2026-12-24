@@ -135,7 +135,7 @@
   }
 
   /* ------------------------------------------------------------------ one invoice */
-  const docData = (d, s) => ({ ...d.invoice, lines: d.lines, customer: d.customer, payments: d.payments, terms: d.invoice.terms || s.terms,
+  const docData = (d, s) => ({ ...d.invoice, number: d.invoice.public_number || d.invoice.number, lines: d.lines, customer: d.customer, payments: d.payments, terms: d.invoice.terms || s.terms,
     business: { name: s.biz_name, legal: s.biz_legal, address: s.biz_address, email: s.biz_email, phone: s.biz_phone, taxid: s.biz_taxid, logo_url: s.logo_url, website: location.host } });
   const payUrl = (inv) => `${location.origin}/pay/?t=${inv.token}`;
 
@@ -163,7 +163,7 @@
     a.push(btn('print', 'Print or save as PDF'), btn('dup', 'Duplicate'));
     if (!['void'].includes(i.status) && !(i.paid > 0)) a.push(btn('void', 'Void', 'danger'));
     if (['draft', 'void'].includes(i.status)) a.push(btn('delete', 'Delete', 'danger'));
-    el.innerHTML = `<div class="pagehead no-print"><button class="small-btn" id="back">← ${q ? 'Quotes' : 'Invoices'}</button><div class="titleblock"><h2>${q ? 'Quote' : 'Invoice'} ${esc(i.number)}</h2>${badge(i.state)}</div><span class="grow"></span><a href="#customer=${esc(c.id)}" class="small-btn" id="tocust">${esc(c.org || c.name)} →</a></div>
+    el.innerHTML = `<div class="pagehead no-print"><button class="small-btn" id="back">← ${q ? 'Quotes' : 'Invoices'}</button><div class="titleblock"><h2>${q ? 'Quote' : 'Invoice'} ${esc(i.number)}</h2>${badge(i.state)}${i.public_number && i.public_number !== i.number ? `<span class="subtle" title="Customers see this random number, never yours">Customer sees #${esc(i.public_number)}</span>` : ''}</div><span class="grow"></span><a href="#customer=${esc(c.id)}" class="small-btn" id="tocust">${esc(c.org || c.name)} →</a></div>
       <div id="lblbar" class="lblbar no-print"></div>
       <div class="split inv-split"><div class="main"><div class="docwrap">${Doc.render(docData(d, s))}</div></div>
       <aside class="side no-print"><section class="acard"><h3>Actions</h3><div class="actions-col">${a.join('')}</div></section>

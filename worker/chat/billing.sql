@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   title TEXT NOT NULL DEFAULT '',             -- heading above the items, e.g. "Mass Text"
   notes TEXT NOT NULL DEFAULT '',             -- shown to the customer
   terms TEXT NOT NULL DEFAULT '',
+  public_number TEXT NOT NULL DEFAULT '',     -- the random number customers see; `number` stays consecutive and private
   token TEXT NOT NULL,                        -- secret in the public link
   sent_at INTEGER,
   viewed_at INTEGER,

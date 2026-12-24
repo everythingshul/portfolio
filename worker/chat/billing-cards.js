@@ -60,7 +60,7 @@ export async function chargeSaved(env, b) {
   const i = d.invoice;
   const c = await customerRow(env, d.customer.id);
   const pm = await ownedCard(env, c, b.payment_method_id);
-  const pi = await stripe(env, '/payment_intents', { amount, currency: i.currency, customer: c.stripe_customer_id, payment_method: pm.id, payment_method_types: ['card'], confirm: true, off_session: true, description: `Invoice ${i.number}`, metadata: meta(i, b) });
+  const pi = await stripe(env, '/payment_intents', { amount, currency: i.currency, customer: c.stripe_customer_id, payment_method: pm.id, payment_method_types: ['card'], confirm: true, off_session: true, description: `Invoice ${i.public_number || i.number}`, metadata: meta(i, b) });
   if (pi.status !== 'succeeded') {
     try { await stripe(env, `/payment_intents/${pi.id}/cancel`, {}); } catch { /* already closed */ }
     throw fail('The bank wants the card holder to approve this payment. Send them the payment link instead.');
@@ -76,7 +76,7 @@ export async function newCardIntent(env, b) {
   const i = d.invoice;
   const s = await getSettings(env);
   if (!s.stripe_pk) throw fail('Card payment is not set up yet (Billing -> Settings).', 503);
-  const params = { amount, currency: i.currency, payment_method_types: ['card'], description: `Invoice ${i.number}`, metadata: meta(i, b) };
+  const params = { amount, currency: i.currency, payment_method_types: ['card'], description: `Invoice ${i.public_number || i.number}`, metadata: meta(i, b) };
   if (b.save) { params.customer = await stripeCustomer(env, await customerRow(env, d.customer.id)); params.setup_future_usage = 'off_session'; }
   const pi = await stripe(env, '/payment_intents', params);
   return { client_secret: pi.client_secret, id: pi.id, amount, pk: s.stripe_pk };
