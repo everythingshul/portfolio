@@ -487,6 +487,8 @@ async function sendDigest(env) {
   });
 }
 
+export { Shared } from './shared.js';
+
 export default {
   async scheduled(event, env) {
     try {

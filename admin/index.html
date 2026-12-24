@@ -55,6 +55,8 @@
   .tabs { display: flex; gap: 6px; margin-bottom: 16px; border-bottom: 1px solid var(--rule); overflow-x: auto; scrollbar-width: none; } .tabs .tab { flex: none; white-space: nowrap; }
   .tab { padding: 10px 16px; border: none; border-bottom: 2px solid transparent; background: transparent; color: var(--ink-3); font: inherit; cursor: pointer; }
   .tab:hover { color: var(--ink); }
+  .tab-link { flex: none; white-space: nowrap; padding: 10px 16px; color: var(--ink-3); }
+  .tab-link:hover { color: var(--ink); }
   .tab.active { color: var(--ink); border-bottom-color: var(--cyan); }
   .count { display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 4px; border-radius: 10px; background: #ff5d5d; color: #fff; font-size: 0.72rem; line-height: 20px; text-align: center; }
   .count:empty { display: none; }
@@ -326,6 +328,7 @@
       <button class="tab" data-tab="billing">Billing</button>
       <button class="tab" data-tab="analytics">Analytics</button>
       <button class="tab" data-tab="apps">Apps</button>
+      <a class="tab-link" href="/sms/admin/">Texting</a>
     </div>
     <div class="layout" id="layout">
       <div class="list" id="list"></div>

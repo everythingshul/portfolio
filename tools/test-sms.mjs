@@ -1,0 +1,189 @@
+// node tools/test-sms.mjs
+import assert from 'node:assert/strict';
+import { createHash, createHmac } from 'node:crypto';
+import { make } from './sms-fake.mjs';
+
+const t = make();
+const { world, db } = t;
+const pw = createHash('sha256').update('x').digest('hex');
+async function api(path, body, token, status = 200, headers = {}) {
+  const res = await t.fetchWorker(new Request('http://w' + path, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...headers }, body: body ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined }));
+  const d = await res.json();
+  assert.equal(res.status, status, `${path}: ${res.status} ${JSON.stringify(d)}`);
+  return d;
+}
+let sid = 0;
+const incoming = async (from, text) => { const raw = JSON.stringify({ messageSid: 's' + ++sid, from, to: '+18005550199', body: text }); await api('/hook/sms', raw, '', 200, { 'X-SimpleSender-Signature': createHmac('sha256', 'hook').update(raw).digest('hex') }); await t.drain(); };
+const one = (sql) => db.prepare(sql).get();
+
+// sign up, verify
+const signup = (email, org) => api('/auth/signup', { name: 'A', org, email, phone: '8455550100', password: pw, accept: true });
+const { token } = await signup('a@example.com', 'Shul A');
+const other = (await signup('b@example.com', 'Shul B')).token;
+await api('/auth/verify', { token: decodeURIComponent(world.emails[0].htmlContent.match(/#verify=([^"]+)/)[1]) });
+await api('/auth/login', { email: 'a@example.com', password: pw });
+await api('/auth/login', { email: 'a@example.com', password: pw.replace(/.$/, '0') }, '', 401);
+
+// admin pricing
+const A = 'admin-pass';
+await api('/admin/settings', { sms_number: '(800) 555-0199', payg_enabled: 1, stripe_pk: 'pk_test_abc', payg_rate_cents: 3, topup_min_cents: 1000 }, A);
+await api('/admin/plans', { type: 'onetime', name: 'Starter', price_cents: 1000, credits: 100, active: true }, A);
+await api('/admin/plans', { type: 'monthly', name: 'Basic', price_cents: 2000, credits: 500, active: true }, A);
+await api('/admin/overview', null, 'nope', 401);
+const { plans } = await api('/public');
+const [monthly, onetime] = ['monthly', 'onetime'].map((x) => plans.find((p) => p.type === x));
+
+// shortcode unique system-wide
+await api('/groups/save', { name: 'News', keyword: 'shula' }, token);
+await api('/groups/save', { name: 'Copy', keyword: 'SHULA' }, other, 409);
+await api('/groups/save', { name: 'Bad', keyword: 'STOP' }, other, 400);
+const gid = (await api('/groups', null, token)).groups[0].id;
+await api('/groups/save', { id: gid, name: 'Stolen' }, other, 404);
+
+// contacts, join by text
+await api('/contacts/add', { consent: true, group_id: gid, contacts: [{ phone: '(845) 555-0101', first: 'Moshe' }, { phone: '845-555-0102' }, { phone: '845-555-0102' }, { phone: '12' }] }, token);
+await incoming('+18455550103', 'ShulA');
+assert.equal((await api('/groups', null, token)).groups[0].members, 3);
+assert.match(world.texts.at(-1).message, /Shul A: You joined News/);
+await api('/hook/sms', '{}', '', 401, { 'X-SimpleSender-Signature': 'bad' });
+
+// no credits, then buy a package
+await api('/broadcasts/create', { groups: [gid], body: 'Hi' }, token, 402);
+await api('/buy', { plan_id: onetime.id, accept: true }, token, 402);   // no card
+await api('/cards/setup', {}, token);
+world.cards = [{ id: 'pm_1', card: { brand: 'visa', last4: '4242', exp_month: 1, exp_year: 2030 } }];
+assert.equal((await api('/buy', { plan_id: onetime.id, accept: true }, token)).paid, true);
+assert.equal((await api('/me', null, token)).account.purchased, 100);
+
+// send, one failure is returned
+world.texts.length = 0; world.smsFail.add('8455550102');
+await api('/broadcasts/create', { groups: [gid], body: 'Mincha 6:15' }, token);
+await t.drain();
+assert.equal(world.texts.length, 2);
+assert.equal(world.texts[0].message, 'Shul A: Mincha 6:15');
+assert.equal((await api('/me', null, token)).account.purchased, 98);
+assert.equal((await api('/broadcasts', null, token)).broadcasts[0].sent, 2);
+world.smsFail.clear();
+
+// STOP one group, STOP all
+await incoming('+18455550101', 'stop shula');
+await incoming('+18455550102', 'STOP');
+assert.equal((await api('/compose', { groups: [gid], body: 'x' }, token)).recipients, 1);
+assert.equal((await api('/admin/inbound', null, A)).inbound.length, 3);
+assert.ok(!JSON.stringify(await api('/contacts', null, token)).includes('stop shula'), 'incoming text must not reach customers');
+
+// scheduled, canceled; scheduled, sent when due
+world.texts.length = 0;
+const later = await api('/broadcasts/create', { groups: [gid], body: 'Later', send_at: Date.now() + 36e5 }, token);
+await t.drain(); assert.equal(world.texts.length, 0);
+await api('/broadcasts/cancel', { id: later.id }, other, 400);
+await api('/broadcasts/cancel', { id: later.id }, token);
+const due = await api('/broadcasts/create', { groups: [gid], body: 'Due', send_at: Date.now() + 36e5 }, token);
+db.prepare('UPDATE broadcasts SET send_at = ? WHERE id = ?').run(Date.now() - 1, due.id);
+await t.drain(); assert.equal(world.texts.length, 1);
+
+// subscription: buy, spend monthly first, renew, decline, cancel
+await api('/buy', { plan_id: monthly.id, accept: true }, token);
+let me = (await api('/me', null, token)).account;
+assert.equal(me.monthly, 500); assert.equal(me.sub_status, 'active');
+await api('/cards/remove', { id: 'pm_1' }, token, 400);   // needed for the plan
+const renew = async () => { db.prepare('UPDATE accounts SET period_end = ?, sub_retry = 0 WHERE email = ?').run(Date.now() - 1000, 'a@example.com'); t.store.set('billingDue', 0); await t.drain(); return (await api('/me', null, token)).account; };
+db.prepare('UPDATE accounts SET monthly_credits = 7 WHERE email = ?').run('a@example.com');
+me = await renew(); assert.equal(me.monthly, 500); assert.ok(me.period_end > Date.now() + 25 * 864e5);
+world.decline = true; me = await renew(); assert.equal(me.monthly, 0); assert.equal(me.sub_status, 'past_due'); world.decline = false;
+me = await renew(); assert.equal(me.sub_status, 'active'); assert.equal(me.monthly, 500);
+await api('/plan/cancel', {}, token);
+const before = world.charges.length;
+me = await renew(); assert.equal(me.sub_status, null); assert.equal(me.monthly, 0); assert.equal(world.charges.length, before);
+
+// pay as you go is prepaid: $10 at least, and automatic top-up charges before sending
+const creditsNow = async () => { const x = (await api('/me', null, token)).account; return x.monthly + x.purchased; };
+db.prepare('UPDATE accounts SET purchased_credits = 0 WHERE email = ?').run('a@example.com');
+await api('/topup', { amount_cents: 999, accept: true }, token, 400);
+await api('/topup', { amount_cents: 1000 }, token, 400);
+await api('/topup', { amount_cents: 1000, accept: true }, token);
+assert.equal(await creditsNow(), 333); assert.equal(world.charges.at(-1).amount, 1000);
+db.prepare('UPDATE accounts SET purchased_credits = 0 WHERE email = ?').run('a@example.com');
+world.texts.length = 0;
+await api('/broadcasts/create', { groups: [gid], body: 'no money' }, token, 402);
+await api('/payg', { on: true, amount_cents: 500, accept: true }, token, 400);
+await api('/payg', { on: true, amount_cents: 1500, accept: true }, token);
+world.decline = true;
+await api('/broadcasts/create', { groups: [gid], body: 'declined' }, token); await t.drain();
+assert.equal(world.texts.length, 0); assert.equal(one("SELECT status FROM broadcasts ORDER BY created DESC LIMIT 1").status, 'failed');
+world.decline = false;
+await api('/broadcasts/create', { groups: [gid], body: 'paid' }, token); await t.drain();
+assert.equal(world.texts.length, 1); assert.equal(world.charges.at(-1).amount, 1500);
+assert.equal(await creditsNow(), 499);
+await api('/payg', { on: false }, token);
+
+// counting as the provider does: 67 a credit with Hebrew, 153 without, pictures cost the text plus 5
+const count = async (body, extra = {}) => (await api('/compose', { numbers: ['8455550201'], body, ...extra }, token)).each;
+const prefix = 'Shul A: '.length;
+assert.equal(await count('a'.repeat(153 - prefix)), 1);
+assert.equal(await count('a'.repeat(154 - prefix)), 2);
+assert.equal(await count('א'.repeat(67 - prefix)), 1);
+assert.equal(await count('א'.repeat(68 - prefix)), 2);
+assert.equal(await count('א'.repeat(135 - prefix)), 3);
+assert.equal(await count('hi', { image_url: 'https://x.test/a.jpg' }), 6);
+
+// single numbers, with a group, duplicates once, opted-out skipped, consent required
+const mix = { groups: [gid], numbers: ['(845) 555-0201', '845-555-0201', '8455550103', '8455550102', 'junk'], body: 'mix' };
+const est = await api('/compose', mix, token);
+assert.equal(est.recipients, 2); assert.equal(est.stopped, 1);
+await api('/admin/account', { id: (await api('/admin/accounts', null, A)).accounts.find((a) => a.email === 'a@example.com').id, add_credits: 20 }, A);
+await api('/broadcasts/create', mix, token, 400);
+world.texts.length = 0;
+await api('/broadcasts/create', { ...mix, consent: true }, token); await t.drain();
+assert.deepEqual(world.texts.map((x) => x.to).sort(), ['8455550103', '8455550201']);
+world.texts.length = 0;
+await api('/broadcasts/create', { numbers: ['8455550202'], body: 'just one', consent: true }, token); await t.drain();
+assert.equal(world.texts.length, 1);
+assert.ok((await api('/me', null, token)).counts.used30 > 0);
+
+// suspension, admin credits
+const acct = (await api('/admin/accounts', null, A)).accounts.find((a) => a.email === 'a@example.com');
+await api('/admin/account', { id: acct.id, add_credits: 10 }, A);
+await api('/admin/account', { id: acct.id, status: 'suspended' }, A);
+await api('/broadcasts/create', { groups: [gid], body: 'no' }, token, 403);
+// sending by text from a trusted number
+const boss = '8455550900';
+await api('/trusted/add', { phone: '(845) 555-0900', name: 'Gabbai' }, token);
+await api('/trusted/add', { phone: boss }, token, 400);
+const aid = one("SELECT id FROM accounts WHERE email = 'a@example.com'").id;
+db.prepare("UPDATE accounts SET status = 'active', verified = 1, monthly_credits = 0, purchased_credits = 100 WHERE id = ?").run(aid);
+const say = async (text) => { world.texts.length = 0; await incoming(boss, text); return world.texts.filter((x) => x.to === boss).map((x) => x.message); };
+let got = await say('Mincha at 6:15 today');
+const groupCount = (await api('/groups', null, token)).groups.filter((g) => g.members).length;
+if (groupCount > 1) got = await say('1'); 
+assert.match(got[0], /It will use (\d+) credits\. Reply SEND, or NO to cancel\./);
+const quoted = Number(got[0].match(/use (\d+) credits/)[1]);
+assert.equal(await creditsNow(), 100);                       // nothing charged before SEND
+assert.match((await say('no'))[0], /Canceled/); assert.equal(await creditsNow(), 100);
+assert.match((await say('send'))[0], /Nothing is waiting/);
+got = await say('Cancel the shiur tonight please');           // a sentence, not the STOP word
+if (groupCount > 1) got = await say('1');
+const q2 = Number(got[0].match(/use (\d+) credits/)[1]);
+got = await say('SNED'); const q3 = Number(got[0].match(/\((\d+) credits\)/)[1]); assert.ok(q3 > q2);
+got = await say('Send');
+const conf = world.texts.map((x) => x.message).find((m) => /Sending to .* now/.test(m));
+assert.equal(Number(conf.match(/(\d+) credits used/)[1]), q3);
+assert.equal(100 - await creditsNow(), q3);
+assert.ok(world.texts.some((x) => x.message === 'Shul A: Cancel the shiur tonight please'));
+assert.match((await say('send'))[0], /Nothing is waiting/);
+db.prepare('UPDATE accounts SET purchased_credits = 0 WHERE id = ?').run(aid);
+got = await say('Another one'); if (groupCount > 1) got = await say('1');
+assert.match((await say('SEND'))[0], /Not enough credits/);
+for (const p of ['8455550901', '8455550902']) await api('/trusted/add', { phone: p }, token);
+await api('/trusted/add', { phone: '8455550903' }, token, 400);
+await api('/trusted/remove', { phone: boss }, token);
+assert.equal((await api('/me', null, token)).trusted.length, 2);
+// anyone at all can text in: strangers, short codes and numbers abroad are all kept, and only US/Canada get replies
+const kept = () => one('SELECT COUNT(*) c FROM inbound').c;
+const had = kept(); world.texts.length = 0;
+await incoming('2125550444', 'who is this'); await incoming('72345', 'your code'); await incoming('+972501234567', 'STOP');
+assert.equal(kept(), had + 3); assert.equal(world.texts.length, 0);
+
+console.log('quoted', quoted, groupCount, 'groups');
+
+console.log('All texting tests passed.');

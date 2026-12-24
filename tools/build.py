@@ -146,6 +146,7 @@ def footer():
           <li><a href="index.html#about">About</a></li>
           <li><a href="index.html#process">Process</a></li>
           <li><a href="contact.html">Contact</a></li>
+          <li><a href="/sms/">Group texting</a></li>
           <li><a href="terms.html">Terms and Conditions</a></li>
           <li><a href="privacy.html">Privacy</a></li>
         </ul>

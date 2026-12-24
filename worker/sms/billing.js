@@ -1,0 +1,246 @@
+// Cards, payments, credits. Card numbers only ever go into Stripe's own fields; we keep the Stripe customer id.
+import { fail, id, all, first, run, stmt, settings, money, email } from './lib.js';
+
+// In production the main site's Worker makes the call with its Stripe key (env.MAIN); tests call Stripe directly.
+export async function stripe(env, path, params, idem) {
+  const form = new URLSearchParams();
+  const add = (v, key) => { if (v == null) return; if (typeof v === 'object') for (const [k, x] of Object.entries(v)) add(x, `${key}[${k}]`); else form.append(key, String(v)); };
+  if (params) for (const [k, v] of Object.entries(params)) add(v, k);
+  let status, data;
+  if (env.MAIN) ({ status, data } = await env.MAIN.stripe(path, params ? form.toString() : null, idem || null));
+  else {
+    if (!env.STRIPE_SECRET_KEY) throw fail('Card payments are not set up yet.', 503);
+    const res = await fetch('https://api.stripe.com/v1' + path, {
+      method: params ? 'POST' : 'GET',
+      headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, ...(params ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}), ...(idem ? { 'Idempotency-Key': idem } : {}) },
+      body: params ? form.toString() : undefined,
+    });
+    status = res.status; data = await res.json().catch(() => ({}));
+  }
+  if (status === 503) throw fail(data.error?.message || 'Card payments are unavailable.', 503);
+  if (status >= 300) throw Object.assign(fail(data.error?.message || `Stripe error ${status}`, 402), { declined: status < 500 && status !== 429, pi: data.error?.payment_intent });
+  return data;
+}
+
+// The publishable key: the one saved in the main admin under Billing -> Settings.
+const publishableKey = async (env, s) => (env.MAIN ? env.MAIN.stripePk() : s.stripe_pk);
+
+async function customerId(env, a) {
+  if (a.stripe_customer) return a.stripe_customer;
+  const c = await stripe(env, '/customers', { name: a.org, email: a.email, metadata: { sms_account: a.id } }, 'cus-' + a.id);
+  await run(env, 'UPDATE accounts SET stripe_customer = ? WHERE id = ?', c.id, a.id);
+  a.stripe_customer = c.id;
+  return c.id;
+}
+export async function listCards(env, a) {
+  if (!a.stripe_customer) return [];
+  const r = await stripe(env, `/customers/${a.stripe_customer}/payment_methods?type=card&limit=20`);
+  const cards = (r.data || []).map((p) => ({ id: p.id, brand: p.card.brand, last4: p.card.last4, exp: `${p.card.exp_month}/${String(p.card.exp_year).slice(-2)}`, default: p.id === a.default_pm }));
+  if (cards.length && !cards.some((c) => c.default)) { cards[0].default = true; a.default_pm = cards[0].id; await run(env, 'UPDATE accounts SET default_pm = ? WHERE id = ?', cards[0].id, a.id); }
+  return cards;
+}
+export async function setupIntent(env, a) {
+  const pk = await publishableKey(env, await settings(env));
+  if (!pk) throw fail('Card payments are not set up yet.', 503);
+  const si = await stripe(env, '/setup_intents', { customer: await customerId(env, a), payment_method_types: ['card'], usage: 'off_session' });
+  return { client_secret: si.client_secret, pk };
+}
+async function ownCard(env, a, pm) {
+  const card = (await listCards(env, a)).find((c) => c.id === pm);
+  if (!card) throw fail('That card is not on your account.', 403);
+  return card;
+}
+export async function setDefaultCard(env, a, pm) {
+  await ownCard(env, a, pm);
+  await run(env, 'UPDATE accounts SET default_pm = ? WHERE id = ?', pm, a.id);
+  return { ok: true };
+}
+export async function removeCard(env, a, pm) {
+  await ownCard(env, a, pm);
+  const left = (await listCards(env, a)).filter((c) => c.id !== pm);
+  if (!left.length && (a.payg || a.sub_status === 'active')) throw fail('Keep at least one card while you have a monthly plan or automatic top-up.');
+  await stripe(env, `/payment_methods/${pm}/detach`, {});
+  if (a.default_pm === pm) await run(env, 'UPDATE accounts SET default_pm = ? WHERE id = ?', left[0]?.id || null, a.id);
+  return { ok: true };
+}
+
+export const addMonth = (ms) => {
+  const d = new Date(ms), day = d.getUTCDate();
+  d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + 1);
+  d.setUTCDate(Math.min(day, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()));
+  return d.getTime();
+};
+
+// Gives what was paid for, exactly once: every statement only acts while the payment is still pending, and the batch is one transaction.
+export async function fulfill(env, payId) {
+  const p = await first(env, 'SELECT * FROM payments WHERE id = ?', payId);
+  if (!p || p.status !== 'pending') return;
+  const now = Date.now();
+  const pending = `EXISTS (SELECT 1 FROM payments WHERE id = ? AND status = 'pending')`;
+  const q = [];
+  if (p.kind === 'onetime' || p.kind === 'topup') {
+    q.push(stmt(env, `UPDATE accounts SET purchased_credits = purchased_credits + ? WHERE id = ? AND ${pending}`, p.credits, p.account_id, p.id));
+  } else if (p.kind === 'subscription') {
+    const a = await first(env, 'SELECT * FROM accounts WHERE id = ?', p.account_id);
+    const renewal = a.plan_id === p.plan_id && a.sub_status && a.period_end && a.period_end <= now + 36e5 && a.period_end > now - 7 * 864e5;
+    q.push(stmt(env, `UPDATE accounts SET monthly_credits = ?, plan_id = ?, plan_name = ?, sub_price = ?, sub_credits = ?, sub_status = CASE WHEN ? = 1 AND sub_status = 'canceling' THEN 'canceling' ELSE 'active' END, period_end = ?, sub_fails = 0, sub_retry = 0 WHERE id = ? AND ${pending}`,
+      p.credits, p.plan_id, p.plan_name, p.amount_cents, p.credits, renewal ? 1 : 0, addMonth(renewal ? a.period_end : now), p.account_id, p.id));
+  }
+  if (p.credits) q.push(stmt(env, `INSERT INTO ledger (account_id, delta, reason, at) SELECT ?, ?, ?, ? WHERE ${pending}`, p.account_id, p.credits, p.description, now, p.id));
+  q.push(stmt(env, `UPDATE payments SET status = 'paid', params = NULL WHERE id = ? AND status = 'pending'`, p.id));
+  await env.DB.batch(q);
+  const a = await first(env, 'SELECT email FROM accounts WHERE id = ?', p.account_id);
+  if (a) await email(env, a.email, `Receipt: ${money(p.amount_cents)}`, [p.description, `Charged ${money(p.amount_cents)} to your card on file. Thank you.`], { label: 'Open your portal', url: `${env.SITE_URL}/sms/portal/` });
+}
+const failPayment = (env, payId, why) => run(env, `UPDATE payments SET status = 'failed', error = ?, params = NULL WHERE id = ? AND status = 'pending'`, why, payId);
+
+// Sends (or safely re-sends) the charge for a pending payment. The same idempotency key can never charge twice.
+async function attempt(env, payId, offSession) {
+  const p = await first(env, 'SELECT * FROM payments WHERE id = ?', payId);
+  let pi;
+  try {
+    pi = p.stripe_pi ? await stripe(env, '/payment_intents/' + p.stripe_pi) : await stripe(env, '/payment_intents', JSON.parse(p.params), 'pay-' + p.id);
+  } catch (e) {
+    if (e.declined) await failPayment(env, p.id, e.message);
+    throw e;
+  }
+  await run(env, 'UPDATE payments SET stripe_pi = ? WHERE id = ?', pi.id, p.id);
+  if (pi.status === 'succeeded') { await fulfill(env, p.id); return { paid: true }; }
+  if (pi.status === 'requires_action' && !offSession) return { paid: false, client_secret: pi.client_secret, payment_id: p.id };
+  if (pi.status === 'processing') return { paid: false, processing: true };
+  try { await stripe(env, `/payment_intents/${pi.id}/cancel`, {}); } catch { /* already closed */ }
+  await failPayment(env, p.id, 'The card needs your approval or was declined.');
+  throw fail('The card needs approval or was declined. Try another card.', 402);
+}
+
+export async function charge(env, a, o) {
+  if (await first(env, `SELECT 1 x FROM payments WHERE account_id = ? AND kind = ? AND status = 'pending' AND created > ?`, a.id, o.kind, Date.now() - 36e5))
+    throw fail('A payment is already being processed. Please try again in a few minutes.', 409);
+  const cards = await listCards(env, a);
+  const card = o.pm ? cards.find((c) => c.id === o.pm) : cards.find((c) => c.default);
+  if (!card) throw fail('Add a card first.', 402);
+  const payId = id();
+  const params = { amount: o.amount, currency: 'usd', customer: a.stripe_customer, payment_method: card.id, payment_method_types: ['card'], confirm: true, off_session: o.offSession ? true : undefined, description: o.description, metadata: { sms_payment: payId } };
+  await run(env, 'INSERT INTO payments (id, account_id, kind, amount_cents, credits, plan_id, plan_name, description, params, created) VALUES (?,?,?,?,?,?,?,?,?,?)',
+    payId, a.id, o.kind, o.amount, o.credits || 0, o.planId || null, o.planName || null, o.description, JSON.stringify(params), Date.now());
+  return attempt(env, payId, o.offSession);
+}
+
+export async function buy(env, a, b) {
+  if (!b.accept) throw fail('Please accept that payments are non-refundable.');
+  const p = await first(env, 'SELECT * FROM plans WHERE id = ? AND active = 1', b.plan_id || '');
+  if (!p) throw fail('That package is no longer offered.');
+  const monthly = p.type === 'monthly';
+  if (monthly && a.plan_id === p.id && (a.sub_status === 'active' || a.sub_status === 'canceling')) throw fail(a.sub_status === 'active' ? 'You are already on this plan.' : 'You are already on this plan. Press Resume to keep it.');
+  return charge(env, a, { kind: monthly ? 'subscription' : 'onetime', amount: p.price_cents, credits: p.credits, planId: p.id, planName: p.name, pm: b.card,
+    description: monthly ? `${p.name} monthly plan, ${p.credits.toLocaleString('en-US')} credits` : `${p.name} package, ${p.credits.toLocaleString('en-US')} credits` });
+}
+export async function confirmPurchase(env, a, payId) {
+  if (!await first(env, 'SELECT 1 x FROM payments WHERE id = ? AND account_id = ?', payId || '', a.id)) throw fail('Payment not found.', 404);
+  const p = await first(env, 'SELECT status FROM payments WHERE id = ?', payId);
+  if (p.status === 'pending') return attempt(env, payId, false);
+  return { paid: p.status === 'paid' };
+}
+
+// Pay as you go is prepaid: the customer adds money and it becomes credits straight away.
+async function addFunds(env, a, s, cents, extra) {
+  const credits = Math.floor(cents / Number(s.payg_rate_cents));
+  return charge(env, a, { kind: 'topup', amount: cents, credits, description: `Pay as you go: ${credits.toLocaleString('en-US')} credits`, ...extra });
+}
+const dollars = (s, v) => {
+  const cents = Math.round(Number(v)), min = Number(s.topup_min_cents);
+  if (!Number.isFinite(cents) || cents < min) throw fail(`The smallest amount is ${money(min)}.`);
+  if (cents > 500000) throw fail('The largest amount at once is $5,000.');
+  return cents;
+};
+export async function topup(env, a, b) {
+  const s = await settings(env);
+  if (s.payg_enabled !== '1') throw fail('Pay as you go is not offered right now.');
+  if (!b.accept) throw fail('Please accept that payments are non-refundable.');
+  return addFunds(env, a, s, dollars(s, b.amount_cents), { pm: b.card });
+}
+// Automatic top-up: when a message needs more credits than are left, the card is charged first.
+export async function autoTopup(env, a, b) {
+  const s = await settings(env);
+  if (!b.on) { await run(env, 'UPDATE accounts SET payg = 0 WHERE id = ?', a.id); return { ok: true }; }
+  if (s.payg_enabled !== '1') throw fail('Pay as you go is not offered right now.');
+  if (!b.accept) throw fail('Please agree to automatic charges.');
+  if (!(await listCards(env, a)).length) throw fail('Add a card first.', 402);
+  await run(env, 'UPDATE accounts SET payg = 1, reload_cents = ? WHERE id = ?', dollars(s, b.amount_cents), a.id);
+  return { ok: true };
+}
+
+export const autoOn = (a, s) => !!a.payg && s.payg_enabled === '1';
+
+// Takes credits for a send: monthly first, then purchased. Returns where they came from.
+export async function reserve(env, accountId, need, reason) {
+  const s = await settings(env);
+  let charged = false;
+  for (let tries = 0; tries < 4; tries++) {
+    const a = await first(env, 'SELECT * FROM accounts WHERE id = ?', accountId);
+    const have = a.monthly_credits + a.purchased_credits;
+    if (need > have) {
+      if (!autoOn(a, s) || charged) throw fail(`Not enough credits: this needs ${need}, you have ${have}.`, 402);
+      const cents = Math.max(a.reload_cents, Number(s.topup_min_cents), Math.ceil((need - have) * Number(s.payg_rate_cents)));
+      const r = await addFunds(env, a, s, cents, { offSession: true });
+      if (!r.paid) throw fail('The card charge is still processing. Try again shortly.', 402);
+      charged = true;
+      continue;
+    }
+    const monthly = Math.min(need, a.monthly_credits), purchased = need - monthly;
+    const up = await run(env, 'UPDATE accounts SET monthly_credits = monthly_credits - ?, purchased_credits = purchased_credits - ? WHERE id = ? AND monthly_credits = ? AND purchased_credits = ?',
+      monthly, purchased, a.id, a.monthly_credits, a.purchased_credits);
+    if (up.meta.changes) {
+      await run(env, 'INSERT INTO ledger (account_id, delta, reason, at) VALUES (?,?,?,?)', a.id, -need, reason, Date.now());
+      return { monthly, purchased, period_end: a.period_end };
+    }
+  }
+  throw fail('Your balance is busy. Please try again.', 409);
+}
+
+// Gives credits back for texts that did not go out (the texting conversation too, if nothing at all was sent).
+export async function refund(env, b, count, fee = 0) {
+  const total = count * b.credits_each + fee;
+  if (!total) return;
+  const a = await first(env, 'SELECT * FROM accounts WHERE id = ?', b.account_id);
+  let purchased = Math.min(total, b.from_purchased);
+  const monthly = Math.min(total - purchased, b.from_monthly);
+  const back = a.period_end === b.period_end ? monthly : 0;   // monthly credits end with their month
+  await env.DB.batch([
+    stmt(env, 'UPDATE accounts SET monthly_credits = monthly_credits + ?, purchased_credits = purchased_credits + ? WHERE id = ?', back, purchased, a.id),
+    stmt(env, 'INSERT INTO ledger (account_id, delta, reason, at) VALUES (?,?,?,?)', a.id, total, `Returned: ${count} text(s) not sent`, Date.now()),
+  ]);
+}
+
+// Renewals, unfinished payments and pay-as-you-go collection. One of each per run (the free plan limits calls per run);
+// returns true when there was work, so the queue comes back for more.
+export async function billingJobs(env) {
+  const now = Date.now(), s = await settings(env), portal = { label: 'Update card', url: `${env.SITE_URL}/sms/portal/#billing` };
+  let worked = false;
+  const p = await first(env, `SELECT id FROM payments WHERE status = 'pending' AND created < ? AND created > ? ORDER BY created LIMIT 1`, now - 6e5, now - 23 * 36e5);
+  if (p) { try { await attempt(env, p.id, true); } catch (e) { console.error('reconcile', e.message); } }
+
+  const a = await first(env, `SELECT * FROM accounts a WHERE sub_status IS NOT NULL AND period_end <= ? AND sub_retry <= ?
+    AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.account_id = a.id AND p.kind = 'subscription' AND p.status = 'pending') LIMIT 1`, now, now);
+  if (a) {
+    worked = true;
+    if (a.sub_status === 'canceling' || a.status !== 'active') {
+      await run(env, 'UPDATE accounts SET monthly_credits = 0, sub_status = NULL, plan_id = NULL, plan_name = NULL WHERE id = ?', a.id);
+    } else {
+      // Last month's unused monthly credits end here, paid or not.
+      await run(env, 'UPDATE accounts SET monthly_credits = 0, sub_retry = ? WHERE id = ?', now + 864e5, a.id);
+      try {
+        await charge(env, a, { kind: 'subscription', amount: a.sub_price, credits: a.sub_credits, planId: a.plan_id, planName: a.plan_name, offSession: true, description: `${a.plan_name} monthly plan, ${a.sub_credits.toLocaleString('en-US')} credits` });
+      } catch (e) {
+        if (e.status === 402 && e.declined !== false) {
+          const fails = a.sub_fails + 1;
+          await run(env, 'UPDATE accounts SET sub_fails = ?, sub_status = ? WHERE id = ?', fails, fails >= 4 ? null : 'past_due', a.id);
+          await email(env, a.email, fails >= 4 ? 'Your monthly plan has ended' : 'We could not charge your card', [e.message, fails >= 4 ? 'You can start a plan again any time.' : 'We will try again tomorrow. Please update your card.'], portal);
+        } else console.error('renewal', e.message);
+      }
+    }
+  }
+  await run(env, 'DELETE FROM attempts WHERE at < ?', now - 864e5);
+  await run(env, 'DELETE FROM tokens WHERE expires < ?', now);
+  return worked;
+}
