@@ -58,16 +58,16 @@ export async function limit(env, key, max, windowMs) {
   await run(env, 'INSERT INTO attempts (k, at) VALUES (?, ?)', key, Date.now());
 }
 
-export async function email(env, to, subject, lines, button) {
+export async function email(env, to, subject, lines, button, replyTo) {
   if (!env.MAIN && !env.BREVO_API_KEY) return false;
   const html = `<div style="background:#0a0f1a;padding:32px 16px;font-family:'Segoe UI',Tahoma,sans-serif"><div style="max-width:520px;margin:0 auto;background:#0d1526;border-radius:12px;padding:32px;color:#e8eef7">
 <img src="${env.SITE_URL}/assets/logo-light.png" alt="Everything Shul" style="height:44px;margin-bottom:20px"><h1 style="font-family:Georgia,serif;font-size:22px;margin:0 0 14px">${esc(subject)}</h1>
 ${lines.map((l) => `<p style="line-height:1.6;margin:0 0 12px">${esc(l)}</p>`).join('')}
 ${button ? `<p style="margin:22px 0 0"><a href="${esc(button.url)}" style="background:#25a9ea;color:#06101c;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:600">${esc(button.label)}</a></p>` : ''}</div></div>`;
   try {
-    if (env.MAIN) return await env.MAIN.email(to, subject, html);
+    if (env.MAIN) return await env.MAIN.email(to, subject, html, replyTo);
     const res = await fetch('https://api.brevo.com/v3/smtp/email', { method: 'POST', headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sender: { name: env.SENDER_NAME, email: env.SENDER_EMAIL }, replyTo: { email: env.ADMIN_EMAIL }, to: [{ email: to }], subject, htmlContent: html }) });
+      body: JSON.stringify({ sender: { name: env.SENDER_NAME, email: env.SENDER_EMAIL }, replyTo: { email: replyTo || env.ADMIN_EMAIL }, to: [{ email: to }], subject, htmlContent: html }) });
     return res.ok;
   } catch { return false; }
 }

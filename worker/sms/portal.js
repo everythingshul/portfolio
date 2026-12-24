@@ -220,6 +220,14 @@ export async function portalRoutes(env, request, a, path, url, b) {
   if (path === '/plan/resume') { await run(env, `UPDATE accounts SET sub_status = 'active' WHERE id = ? AND sub_status = 'canceling'`, a.id); return { ok: true }; }
   if (path === '/topup') return bill.topup(env, a, b);
   if (path === '/payg') return bill.autoTopup(env, a, b);
+  if (path === '/number/request') {
+    await limit(env, 'number:' + a.id, 3, 864e5);
+    const note = clean(b.note, 500);
+    const ok = await email(env, env.ADMIN_EMAIL, `Own number request: ${a.org}`, [`${a.org} asks for their own number ($4.99 a month). Nothing has been charged.`,
+      `Name: ${a.name}`, `Organization: ${a.org}`, `Email: ${a.email}${a.verified ? '' : ' (not confirmed yet)'}`, `Phone: ${a.phone || 'none'}`, `Monthly plan: ${a.plan_name || 'none'}`, ...(note ? [`Their note: ${note}`] : []), 'Reply to this email to answer them.'], null, a.email);
+    if (!ok) throw fail('We could not send your request. Please email us instead.', 502);
+    return { ok: true };
+  }
   if (path === '/trusted/add') {
     await limit(env, 'trusted:' + a.id, 20, 36e5);
     const phone = phone10(b.phone);

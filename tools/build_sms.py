@@ -76,6 +76,8 @@ LANDING = '''<header class="sms-hero">
 <section class="band" id="pricing"><div class="container">
   <h2>Pricing</h2>
   <div id="plans"><p>Monthly plans, one-time packages and prepaid pay as you go. Sign up to see current prices.</p></div>
+  <h3>Your own number</h3><p>Want to send from a number that is only yours? It is $4.99 a month.</p>
+  <div class="actions"><a class="btn-line" href="portal/#account">Request your own number</a></div>
 </div></section>
 
 <section class="band"><div class="container">

@@ -1,6 +1,7 @@
 (() => {
   const { esc, money, num, date, api, toast } = window.ES;
   const app = document.getElementById('app'), nav = document.getElementById('nav');
+  let wanted = '';   // where someone was headed before signing in
   let seq = 0;   // the page being shown; a slow load never paints over a newer one
   const KEY = 'es_sms_token';
   let token = localStorage.getItem(KEY) || '', me = null;
@@ -99,7 +100,7 @@
       if (view === 'reset') v.token = params.get('reset');
       const d = await call('/auth/' + view, v);
       if (view === 'forgot') return toast('If that email has an account, a link is on its way.');
-      setToken(d.token); location.hash = 'send';
+      setToken(d.token); location.hash = wanted || 'send'; wanted = '';
     });
   }
 
@@ -439,7 +440,14 @@
           <p class="fine">Nothing is charged unless it is sent. A sent one also uses credits for the texts back and forth.</p>
           ${me.trusted.map((t) => `<div class="cardrow"><div><b>${fmt(t.phone)}</b><small>${esc(t.name || '')}</small></div><button class="btn-ghost sm danger" data-untrust="${t.phone}">Remove</button></div>`).join('')}
           ${me.trusted.length < 3 ? `<form id="trust">${field('tphone', 'Mobile number', 'tel', 'required')}${field('tname', 'Whose it is (optional)', 'text', 'maxlength="40" dir="auto"')}<div class="row"><button class="btn-line" type="submit">${icon('plus')}Add trusted number</button></div></form>` : ''}</section>
+        <section class="panel narrow" id="own-number"><h2>Your own number</h2><p>Send from a number that is only yours, for <b>$4.99 a month</b>. Send us a request and we will get back to you by email. Nothing is charged now.</p>
+          <div class="row"><button class="btn" id="getnumber">Request your own number</button></div></section>
         <p><a href="../terms.html">Terms</a> · <a href="../privacy.html">Privacy</a></p>`);
+      on('#getnumber', 'click', async () => {
+        const sent = await dialog({ title: 'Request your own number', ok: 'Send request', submit: (v) => call('/number/request', v),
+          body: `<p>$4.99 a month. We get your name, organization, email and phone, and reply to ${esc(a.email)}.</p>${field('note', 'Anything we should know? (optional, such as an area code)', 'text', 'maxlength="500" dir="auto"')}` });
+        if (sent) toast('Request sent. We will email you.');
+      });
       const again = async (msg) => { toast(msg); me = await call('/me'); await views.account(); };
       on('#trust', 'submit', async (f) => { const v = vals(f); await call('/trusted/add', { phone: v.tphone, name: v.tname }); await again('Added.'); });
       on('[data-untrust]', 'click', async (b) => { if (!await confirmBox('Remove this number?', 'It can no longer send by text.', 'Remove', true)) return; await call('/trusted/remove', { phone: b.dataset.untrust }); await again('Removed.'); });
@@ -499,6 +507,7 @@
     try {
       if (raw.get('verify')) { await call('/auth/verify', { token: raw.get('verify') }); toast('Email confirmed.'); location.hash = token ? 'send' : 'login'; return; }
       if (raw.get('reset')) return authView('reset', raw);
+      if (!token && name === 'account') wanted = 'account';
       if (!token) return authView(['signup', 'login', 'forgot'].includes(name) ? name : 'login', raw);
       const fresh = await call('/me');
       if (n !== seq) return;

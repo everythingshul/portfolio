@@ -344,6 +344,8 @@ add('sms_join', ['shortcode', 'short code', 'keyword to join', 'join a group by 
     "Each group can have its own shortcode. People text it to our number to join, and reply STOP any time to leave.", p=1, **SMS)
 add('sms_bytext', ['send by text', 'send from my phone', 'send from a flip phone', 'trusted number', 'trusted numbers', 'send without a computer'],
     "Yes. Add up to 3 trusted numbers to your account. From one of them, text your message to our number, check the cost we reply with, and reply SEND.", p=1, **SMS)
+add('sms_number', ['own number', 'my own number', 'dedicated number', 'private number', 'our own number'],
+    "You can request your own number for $4.99 a month. Sign in to the texting portal, open Account, and send the request. The team replies by email.", p=2, **SMS)
 add('sms_price', ['texting price', 'texting prices', 'sms price', 'sms pricing', 'texting cost', 'cost per text', 'how much is texting', 'how much are texts', 'how much per text', 'texting plans', 'sms plans', 'credits'],
     "Texting is priced in credits: monthly plans, one-time packages or prepaid pay as you go. The current prices are on the texting page.", p=2, **SMS)
 add('need_online_giving', ['online giving', 'online donation page', 'donate button', 'donation form', 'give online', 'giving page', 'accept donations on our website', 'donation page', 'donate online', 'online donations', 'donation link', 'donor portal'],

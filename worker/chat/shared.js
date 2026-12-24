@@ -18,9 +18,9 @@ export class Shared extends WorkerEntrypoint {
     return { status: res.status, data: await res.json().catch(() => ({})) };
   }
   async stripePk() { return (await getSettings(this.env)).stripe_pk || ''; }
-  async email(to, subject, htmlContent) {
+  async email(to, subject, htmlContent, replyTo) {
     if (!this.env.BREVO_API_KEY) return false;
-    try { await brevo(this.env, { to: [{ email: to }], replyTo: { email: this.env.ADMIN_EMAIL }, subject, htmlContent }); return true; } catch (e) { console.error('texting email', e.message); return false; }
+    try { await brevo(this.env, { to: [{ email: to }], replyTo: { email: replyTo || this.env.ADMIN_EMAIL }, subject, htmlContent }); return true; } catch (e) { console.error('texting email', e.message); return false; }
   }
   async checkAdmin(token) {
     const a = String(token || ''), b = this.env.ADMIN_TOKEN || '';
