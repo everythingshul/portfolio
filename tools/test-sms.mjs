@@ -185,9 +185,9 @@ await incoming('2125550444', 'who is this'); await incoming('72345', 'your code'
 assert.equal(kept(), had + 3); assert.equal(world.texts.length, 0);
 
 // asking for an own number emails the owner, with the customer as reply-to
-await api('/number/request', { note: '845 please' }, token);
+await api('/number/request', {}, token);
 const ask = world.emails.at(-1);
-assert.match(ask.subject, /Own number request/); assert.equal(ask.replyTo.email, 'a@example.com'); assert.match(ask.htmlContent, /845 please/);
+assert.match(ask.subject, /Own number request/); assert.equal(ask.replyTo.email, 'a@example.com');
 
 console.log('quoted', quoted, groupCount, 'groups');
 

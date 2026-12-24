@@ -444,8 +444,8 @@
           <div class="row"><button class="btn" id="getnumber">Request your own number</button></div></section>
         <p><a href="../terms.html">Terms</a> · <a href="../privacy.html">Privacy</a></p>`);
       on('#getnumber', 'click', async () => {
-        const sent = await dialog({ title: 'Request your own number', ok: 'Send request', submit: (v) => call('/number/request', v),
-          body: `<p>$4.99 a month. We get your name, organization, email and phone, and reply to ${esc(a.email)}.</p>${field('note', 'Anything we should know? (optional, such as an area code)', 'text', 'maxlength="500" dir="auto"')}` });
+        const sent = await dialog({ title: 'Request your own number', ok: 'Send request', submit: () => call('/number/request', {}),
+          body: `<p>$4.99 a month. We get your name, organization, email and phone, and reply to ${esc(a.email)}.</p>` });
         if (sent) toast('Request sent. We will email you.');
       });
       const again = async (msg) => { toast(msg); me = await call('/me'); await views.account(); };
