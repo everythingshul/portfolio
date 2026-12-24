@@ -250,7 +250,7 @@ and footer.
    on invoice, quote, payment, customer and ledger lists, and a label bar on the invoice, customer and ledger-entry windows. Manage them in
    Billing -> Labels. Admin file/PDF links are opened with a fetch that sends the password header (a plain link can not).
 
-11. **Group texting** (`/sms/`, `/sms/portal/`, `/sms/admin/`): its own Worker `worker/sms/` (D1 `everythingshul-sms`, one Durable Object, free plan) sending through SimpleSender from one shared number. It borrows Stripe, Brevo and the admin password from the chat Worker through `worker/chat/shared.js` (service binding), so deploy the chat Worker first. Public pages come from `tools/build_sms.py`; tests are `node tools/test-sms.mjs`; setup and rules are in worker/sms/README.md. The `/sms` pages use the same dark colors with more contrast (top of `sms.css`): the owner found the original hard to read and disliked a light version.
+11. **Group texting** (`/sms/`, `/sms/portal/`, `/sms/admin/`): its own Worker `worker/sms/` (D1 `everythingshul-sms`, one Durable Object, free plan) sending through SimpleSender from one shared number. It borrows Stripe, Brevo and the admin password from the chat Worker through `worker/chat/shared.js` (service binding), so deploy the chat Worker first. Public pages come from `tools/build_sms.py`; tests are `node tools/test-sms.mjs`; setup and rules are in worker/sms/README.md. The amber header button (`.sms-cta` in `tools/build.py`) is there on the owner's request to call out strongly; it says "Start free!", so keep free signup credits above zero or change the words. The `/sms` pages use the same dark colors with more contrast (top of `sms.css`): the owner found the original hard to read and disliked a light version.
 
 ## Deploying
 

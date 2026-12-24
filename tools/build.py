@@ -98,6 +98,7 @@ NAV = '''<div class="progress" aria-hidden="true"></div>
     <a href="index.html#about">About</a>
     <a href="contact.html">Contact</a>
   </div>
+  <a href="sms/" class="sms-cta"><b>Send mass SMS to your shul!</b><small>Start free!</small></a>
   <div class="nav-cta">
     <a href="contact.html" class="btn">Start a project</a>
     <button class="nav-toggle" aria-label="Menu"><span></span><span></span><span></span></button>

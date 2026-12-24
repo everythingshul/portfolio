@@ -18,7 +18,7 @@ def page(path, title, desc, body, scripts=''):
 </head>
 <body>
 
-{rooted(build.NAV)}
+{re.sub(r'\s*<a [^>]*class="sms-cta">.*?</a>', '', rooted(build.NAV))}
 {body}
 {rooted(build.footer())}
 {scripts}<script src="/js/main.js"></script>
