@@ -2,6 +2,7 @@
 import { fail, id, sha, clean, oneLine, phone10, all, first, run, stmt, settings, limit, email, safeEqual, fullText, measure, creditsFor } from './lib.js';
 import * as bill from './billing.js';
 import { audienceSql, RESERVED } from './send.js';
+import { cleanRule, nextTime } from './repeat.js';
 
 export const TERMS_VERSION = '2026-12-23';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -130,14 +131,28 @@ async function createBroadcast(env, a, b) {
   if (!c.recipients) throw fail('Choose a group with people in it, or add a number.');
   if (c.numbers.length && !b.consent) throw fail('Please confirm the people you typed in agreed to get your texts.');
   const image = b.image_url && /^https:\/\/[^\s"'<>]+$/.test(b.image_url) ? b.image_url : null;
-  const sendAt = b.send_at ? Number(b.send_at) : Date.now();
-  if (!Number.isFinite(sendAt) || sendAt > Date.now() + 366 * 864e5) throw fail('Choose a time within the next year.');
-  if (b.send_at && sendAt < Date.now() - 6e4) throw fail('That time has passed.');
+  // When: now, one time, several chosen dates, or a repeating rule.
+  const rule = b.repeat ? cleanRule(b.repeat) : null;
+  let times = [];
+  if (rule) {
+    const t = nextTime(rule, Date.now());
+    if (!t) throw fail('That end date leaves nothing to send.');
+    times = [t];
+  } else {
+    const chosen = Array.isArray(b.send_ats) && b.send_ats.length ? b.send_ats : b.send_at ? [b.send_at] : [];
+    if (chosen.length > 60) throw fail('Choose up to 60 dates at a time.');
+    times = [...new Set(chosen.map(Number))].sort((x, y) => x - y);
+    if (times.some((t) => !Number.isFinite(t) || t > Date.now() + 366 * 864e5)) throw fail('Choose times within the next year.');
+    if (times.some((t) => t < Date.now() - 6e4)) throw fail(times.length > 1 ? 'One of those times has passed.' : 'That time has passed.');
+    if (!times.length) times = [Date.now()];
+  }
+  if ((await first(env, `SELECT COUNT(*) c FROM broadcasts WHERE account_id = ? AND status = 'scheduled'`, a.id)).c + times.length > 200) throw fail('You have too many messages waiting. Cancel some first.');
   const have = a.monthly_credits + a.purchased_credits;
   if (c.total > have && !bill.autoOn(a, c.s)) throw fail(`Not enough credits: this needs ${c.total}, you have ${have}.`, 402);
-  const bid = id();
-  await run(env, `INSERT INTO broadcasts (id, account_id, body, image_url, targets, send_at, status, recipients, credits_each, created) VALUES (?,?,?,?,?,?,'scheduled',?,?,?)`, bid, a.id, c.body, image, c.targets, sendAt, c.recipients, c.each, Date.now());
-  return { id: bid };
+  const made = times.map((t) => ({ id: id(), t }));
+  await env.DB.batch(made.map((m) => stmt(env, `INSERT INTO broadcasts (id, account_id, body, image_url, targets, send_at, status, recipients, credits_each, created, repeat_rule) VALUES (?,?,?,?,?,?,'scheduled',?,?,?,?)`,
+    m.id, a.id, c.body, image, c.targets, m.t, c.recipients, c.each, Date.now(), rule && JSON.stringify(rule))));
+  return { id: made[0].id, send_at: made[0].t, count: made.length };
 }
 
 async function uploadImage(env, a, request) {
@@ -202,7 +217,7 @@ export async function portalRoutes(env, request, a, path, url, b) {
   if (path === '/upload') return uploadImage(env, a, request);
   if (path === '/broadcasts/create') return createBroadcast(env, a, b);
   if (path === '/broadcasts/cancel') { const r = await run(env, `UPDATE broadcasts SET status = 'canceled' WHERE id = ? AND account_id = ? AND status = 'scheduled'`, b.id || '', a.id); if (!r.meta.changes) throw fail('It has already started.'); return { ok: true }; }
-  if (get && path === '/broadcasts') return { broadcasts: await all(env, `SELECT id, body, image_url, targets, send_at, status, recipients, credits_each, fee, reply_to, error,
+  if (get && path === '/broadcasts') return { broadcasts: await all(env, `SELECT id, body, image_url, targets, send_at, status, recipients, credits_each, fee, reply_to, error, repeat_rule,
     CASE WHEN status = 'sending' THEN (SELECT COUNT(*) FROM messages m WHERE m.broadcast_id = b.id AND m.status = 'sent') ELSE sent END sent, failed FROM broadcasts b WHERE account_id = ? ORDER BY send_at DESC LIMIT 100`, a.id) };
 
   if (get && path === '/billing') return {

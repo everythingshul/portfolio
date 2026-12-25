@@ -2,6 +2,7 @@
 import { id, all, first, run, stmt, settings, phone10, fullText, creditsFor, clean, oneLine, fail, email, safeEqual, hex } from './lib.js';
 import { reserve, refund } from './billing.js';
 import { handleSender, sentText } from './bytext.js';
+import { nextTime } from './repeat.js';
 
 const PER_RUN = 20;   // free plan: at most 50 outside calls per run
 
@@ -13,10 +14,17 @@ export const audienceSql = `SELECT c.phone AS phone FROM members m JOIN contacts
   UNION SELECT value AS phone FROM json_each(?2, '$.n') WHERE value NOT IN (SELECT phone FROM optouts)`;
 
 async function start(env, b) {
+  b.send_at_due = b.send_at;
   if (b.reply_to) b.group_name = (await first(env, 'SELECT name FROM groups WHERE id = ?', JSON.parse(b.targets).g[0]))?.name || 'your group';
   const claim = await run(env, `UPDATE broadcasts SET status = 'preparing', send_at = ? WHERE id = ? AND status = 'scheduled'`, Date.now(), b.id);
   if (!claim.meta.changes) return;
   const a = await first(env, 'SELECT * FROM accounts WHERE id = ?', b.account_id);
+  // Line up the next one first, so a problem with this one (say, no credits) doesn't end the series.
+  if (b.repeat_rule && a.status === 'active') {
+    const next = nextTime(JSON.parse(b.repeat_rule), Math.max(b.send_at_due, Date.now()));
+    if (next) await run(env, `INSERT INTO broadcasts (id, account_id, body, image_url, targets, send_at, status, recipients, credits_each, created, repeat_rule) VALUES (?,?,?,?,?,?,'scheduled',?,?,?,?)`,
+      id(), b.account_id, b.body, b.image_url, b.targets, next, b.recipients, b.credits_each, Date.now(), b.repeat_rule);
+  }
   try {
     if (a.status !== 'active') throw fail('This account is suspended.');
     const s = await settings(env);

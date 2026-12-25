@@ -191,4 +191,30 @@ assert.match(ask.subject, /Own number request/); assert.equal(ask.replyTo.email,
 
 console.log('quoted', quoted, groupCount, 'groups');
 
+// several dates at once, and repeating messages
+db.prepare("UPDATE accounts SET purchased_credits = 100 WHERE id = ?").run(aid);
+db.prepare("DELETE FROM broadcasts").run();
+const one1 = { numbers: ['8455550202'], body: 'again', consent: true };
+const pending = () => db.prepare("SELECT * FROM broadcasts WHERE status = 'scheduled' ORDER BY send_at").all();
+assert.equal((await api('/broadcasts/create', { ...one1, send_ats: [Date.now() + 2e6, Date.now() + 1e6] }, token)).count, 2);
+await api('/broadcasts/create', { ...one1, send_ats: [Date.now() + 1e6, Date.now() - 1e6] }, token, 400);
+db.prepare("DELETE FROM broadcasts").run();
+await api('/broadcasts/create', { ...one1, repeat: { freq: 'weekly', time: '08:00', days: [], tz: 'America/New_York' } }, token, 400);
+await api('/broadcasts/create', { ...one1, repeat: { freq: 'daily', time: '08:00', days: [0, 1, 2, 3, 4, 5, 6], tz: 'America/New_York' } }, token);
+const [first1] = pending();
+db.prepare('UPDATE broadcasts SET send_at = ? WHERE id = ?').run(Date.now() - 1000, first1.id);
+world.texts.length = 0; await t.drain();
+assert.equal(world.texts.length, 1);
+assert.equal(pending().length, 1); assert.ok(pending()[0].send_at > Date.now());
+await api('/broadcasts/cancel', { id: pending()[0].id }, token);
+assert.equal(pending().length, 0);
+
+const { nextTime } = await import('../worker/sms/repeat.js');
+const at = (rule, from) => new Date(nextTime({ tz: 'America/New_York', until: 0, ...rule }, Date.parse(from))).toISOString();
+assert.equal(at({ freq: 'daily', time: '08:00', days: [0, 1, 2, 3, 4, 5, 6] }, '2027-03-13T14:00:00Z'), '2027-03-14T12:00:00.000Z');   // clocks go forward
+assert.equal(at({ freq: 'daily', time: '08:00', days: [0, 1, 2, 3, 4, 5] }, '2027-01-01T14:00:00Z'), '2027-01-03T13:00:00.000Z');   // skips Saturday
+assert.equal(at({ freq: 'weekly', time: '20:30', days: [2] }, '2027-01-01T00:00:00Z'), '2027-01-06T01:30:00.000Z');
+assert.equal(at({ freq: 'monthly', time: '09:00', days: [31] }, '2027-02-01T12:00:00Z'), '2027-02-28T14:00:00.000Z');
+assert.equal(nextTime({ freq: 'daily', time: '08:00', days: [1], tz: 'America/New_York', until: 1 }, Date.now()), 0);
+
 console.log('All texting tests passed.');

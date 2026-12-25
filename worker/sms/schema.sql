@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS group_blocks (group_id TEXT NOT NULL, phone TEXT NOT 
 CREATE TABLE IF NOT EXISTS broadcasts (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, body TEXT NOT NULL, image_url TEXT, targets TEXT NOT NULL, send_at INTEGER NOT NULL,
   status TEXT NOT NULL, recipients INTEGER NOT NULL DEFAULT 0, credits_each INTEGER NOT NULL DEFAULT 0, from_monthly INTEGER NOT NULL DEFAULT 0, from_purchased INTEGER NOT NULL DEFAULT 0,
   from_payg INTEGER NOT NULL DEFAULT 0, payg_cents INTEGER NOT NULL DEFAULT 0, period_end INTEGER, sent INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, error TEXT, created INTEGER NOT NULL,
-  fee INTEGER NOT NULL DEFAULT 0, reply_to TEXT);
+  fee INTEGER NOT NULL DEFAULT 0, reply_to TEXT, repeat_rule TEXT);
 CREATE INDEX IF NOT EXISTS broadcasts_a ON broadcasts (account_id, created);
 CREATE INDEX IF NOT EXISTS broadcasts_s ON broadcasts (status, send_at);
 CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, broadcast_id TEXT, account_id TEXT, phone TEXT NOT NULL, body TEXT, image_url TEXT, status TEXT NOT NULL DEFAULT 'queued', claimed INTEGER, tries INTEGER NOT NULL DEFAULT 0, error TEXT);

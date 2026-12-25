@@ -127,8 +127,52 @@
   const groupOptions = (groups, first) => `<option value="">${first}</option>` + groups.map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
 
   // What is being written. Kept while you move around the portal, cleared once sent.
-  const blank = () => ({ to: '', groups: new Set(), numbers: new Map(), body: '', image: '', imageName: '', later: false, when: '', consent: false });
+  const blank = () => ({ to: '', groups: new Set(), numbers: new Map(), body: '', image: '', imageName: '', mode: 'now', when: '', consent: false,
+    dates: [{ d: '', t: '' }], same: true, time: '', freq: 'weekly', weekdays: new Set(), monthday: 1, skipSat: true, until: '' });
   let draft = blank();
+
+  /* ---------- times ---------- */
+  const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const clockText = (t) => { const [h, m] = t.split(':').map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
+  const andList = (l) => l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : l[0] || '';
+  const ordinal = (n) => n + (n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th');
+  function ruleText(r) {
+    const at = ` at ${clockText(r.time)}`;
+    if (r.freq === 'monthly') return `Every month on the ${ordinal(r.days[0])}${at}`;
+    if (r.freq === 'weekly') return `Every ${andList(r.days.map((d) => DAYS[d]))}${at}`;
+    return `Every day${r.days.length === 6 && !r.days.includes(6) ? ' except Saturday' : ''}${at}`;
+  }
+  // What the "When" step asks the server for. Throws if something is missing.
+  function timing() {
+    if (draft.mode === 'once') {
+      if (!draft.when) throw new Error('Choose a date and time.');
+      return { send_at: new Date(draft.when).getTime() };
+    }
+    if (draft.mode === 'dates') {
+      const list = draft.dates.filter((x) => x.d).map((x) => ({ d: x.d, t: draft.same ? draft.time : x.t }));
+      if (!list.length) throw new Error('Choose at least one date.');
+      if (list.some((x) => !x.t)) throw new Error(draft.same ? 'Choose a time.' : 'Every date needs a time.');
+      return { send_ats: [...new Set(list.map((x) => new Date(`${x.d}T${x.t}`).getTime()))].sort((a, b) => a - b) };
+    }
+    if (draft.mode === 'repeat') {
+      if (!draft.time) throw new Error('Choose a time.');
+      const days = draft.freq === 'daily' ? [0, 1, 2, 3, 4, 5, 6].filter((d) => !(draft.skipSat && d === 6)) : draft.freq === 'weekly' ? [...draft.weekdays].sort((a, b) => a - b) : [draft.monthday];
+      if (!days.length) throw new Error('Choose a day of the week.');
+      return { repeat: { freq: draft.freq, time: draft.time, days, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, until: draft.until ? new Date(`${draft.until}T23:59`).getTime() : 0 } };
+    }
+    return {};
+  }
+  // Fill the Send page from a message in History.
+  function reuse(b, groups) {
+    let t; try { t = JSON.parse(b.targets); } catch { t = {}; }
+    draft = blank();
+    draft.body = b.body;
+    draft.image = b.image_url || ''; draft.imageName = b.image_url ? 'Same picture' : '';
+    draft.groups = new Set((Array.isArray(t) ? t : t.g || []).filter((id) => groups.some((g) => g.id === id)));
+    draft.numbers = new Map((t.n || []).map((p) => [p, '']));
+    draft.consent = draft.numbers.size > 0;
+    draft.to = draft.numbers.size && !draft.groups.size ? 'people' : 'groups';
+  }
 
   const views = {
     async send() {
@@ -157,8 +201,8 @@
             <div class="row"><label class="btn-line sm filebtn">${icon('image')}<span id="picname">${draft.image ? esc(draft.imageName) : 'Add a picture'}</span><input id="pic" type="file" accept="image/jpeg,image/png,image/gif" /></label><button type="button" class="btn-ghost sm" id="nopic"${draft.image ? '' : ' hidden'}>Remove picture</button></div>
           </section>
           <section class="panel"><h2><i>3</i>When</h2>
-            <div class="seg"><button type="button" data-when="now">Send now</button><button type="button" data-when="later">Schedule</button></div>
-            <div id="whenbox"><label for="when">Date and time (your local time)</label><input id="when" type="datetime-local" value="${esc(draft.when)}" /></div>
+            <div class="seg"><button type="button" data-when="now">Send now</button><button type="button" data-when="once">Once</button><button type="button" data-when="dates">Several dates</button><button type="button" data-when="repeat">Repeat</button></div>
+            <div id="whenbox"></div>
           </section>
         </div>
         <aside class="review">
@@ -191,14 +235,47 @@
         $('#c-after').textContent = counting ? '…' : short > 0 ? (payg ? money(charge) : num(short)) : num(have - total);
         $('#c-after').className = short > 0 && !payg ? 'warn' : '';
         $('#c-note').innerHTML = (stopped ? `${plural(stopped, 'number has', 'numbers have')} unsubscribed and will be skipped. ` : '') + (short > 0 && !payg && !counting ? '<a href="#billing">Get more credits</a>' : '');
-        $('#go').textContent = `${draft.later ? 'Schedule' : 'Send'}${people && !counting ? ` to ${plural(people, 'person', 'people')}` : ''}`;
+        $('#go').textContent = `${draft.mode === 'now' ? 'Send' : 'Schedule'}${people && !counting ? ` to ${plural(people, 'person', 'people')}` : ''}`;
         $('#go').disabled = uploading;
         app.querySelectorAll('[data-to]').forEach((b) => b.classList.toggle('on', b.dataset.to === tab()));
         app.querySelectorAll('[data-pane]').forEach((b) => { b.hidden = b.dataset.pane !== tab(); });
-        app.querySelectorAll('[data-when]').forEach((b) => b.classList.toggle('on', (b.dataset.when === 'later') === draft.later));
-        $('#whenbox').hidden = !draft.later;
+        app.querySelectorAll('[data-when]').forEach((b) => b.classList.toggle('on', b.dataset.when === draft.mode));
         $('#consentline').hidden = !draft.numbers.size;
       }
+      // The fields under "When" for the choice made.
+      function whenFields() {
+        const box = $('#whenbox'), timeField = (label) => `<label for="w-time">${label}</label><input id="w-time" data-k="time" type="time" value="${esc(draft.time)}" />`;
+        box.hidden = draft.mode === 'now';
+        box.innerHTML = draft.mode === 'once' ? `<label for="when">Date and time (your local time)</label><input id="when" data-k="when" type="datetime-local" value="${esc(draft.when)}" />`
+          : draft.mode === 'dates' ? `<label class="check"><input type="checkbox" data-k="same"${draft.same ? ' checked' : ''} /><span>Same time on all dates</span></label>
+            ${draft.same ? timeField('Time') : ''}
+            <div class="dates">${draft.dates.map((x, i) => `<div class="daterow"><input type="date" data-date="${i}" value="${esc(x.d)}" aria-label="Date ${i + 1}" />${draft.same ? '' : `<input type="time" data-time="${i}" value="${esc(x.t)}" aria-label="Time ${i + 1}" />`}${draft.dates.length > 1 ? `<button type="button" class="btn-ghost sm" data-drop="${i}" aria-label="Remove date ${i + 1}">×</button>` : ''}</div>`).join('')}</div>
+            <button type="button" class="btn-line sm" data-adddate>Add a date</button>`
+          : draft.mode === 'repeat' ? `<label for="w-freq">How often</label><select id="w-freq" data-k="freq">${[['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly']].map(([v, l]) => `<option value="${v}"${draft.freq === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
+            ${draft.freq === 'daily' ? `<label class="check"><input type="checkbox" data-k="skipSat"${draft.skipSat ? ' checked' : ''} /><span>Skip Saturdays</span></label>`
+              : draft.freq === 'weekly' ? `<div class="days" role="group" aria-label="Days of the week">${DAYS.map((d, i) => `<label class="pickrow"><input type="checkbox" data-day="${i}"${draft.weekdays.has(i) ? ' checked' : ''} /><span>${d.slice(0, 3)}</span></label>`).join('')}</div>`
+              : `<label for="w-md">Day of the month</label><select id="w-md" data-k="monthday">${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}"${draft.monthday === i + 1 ? ' selected' : ''}>${ordinal(i + 1)}</option>`).join('')}</select>${draft.monthday > 28 ? '<p class="fine">In shorter months it goes on the last day.</p>' : ''}`}
+            ${timeField('Time (your local time)')}
+            <label for="w-until">Last day (leave empty to keep going)</label><input id="w-until" data-k="until" type="date" value="${esc(draft.until)}" />` : '';
+      }
+      $('#whenbox').addEventListener('input', (e) => {
+        const el = e.target, k = el.dataset.k;
+        if (el.dataset.date !== undefined) draft.dates[el.dataset.date].d = el.value;
+        else if (el.dataset.time !== undefined) draft.dates[el.dataset.time].t = el.value;
+        else if (el.dataset.day !== undefined) { if (el.checked) draft.weekdays.add(Number(el.dataset.day)); else draft.weekdays.delete(Number(el.dataset.day)); }
+        else if (k) draft[k] = el.type === 'checkbox' ? el.checked : k === 'monthday' ? Number(el.value) : el.value;
+        // Turning "same time" off starts each date with the shared time.
+        if (k === 'same' && !draft.same) draft.dates.forEach((x) => { x.t = x.t || draft.time; });
+        if (k === 'same' && draft.same) draft.time = draft.time || draft.dates.find((x) => x.t)?.t || '';
+        if (k === 'same' || k === 'freq' || k === 'monthday') whenFields();
+      });
+      $('#whenbox').addEventListener('click', (e) => {
+        const drop = e.target.closest('[data-drop]');
+        if (drop) draft.dates.splice(Number(drop.dataset.drop), 1);
+        else if (e.target.closest('[data-adddate]') && draft.dates.length < 60) draft.dates.push({ d: '', t: draft.dates.at(-1).t });
+        else return;
+        whenFields();
+      });
       // Who it reaches needs the server (duplicates and unsubscribes), so it is asked only when the choice changes.
       function recount() {
         clearTimeout(timer); const t = ++ticket;
@@ -248,10 +325,9 @@
       $('#num').addEventListener('paste', (e) => { const t = e.clipboardData.getData('text'); if (/[\n,;]/.test(t)) { e.preventDefault(); addNumbers(t); } });
       on('#addnum', 'click', async () => addNumbers($('#num').value));
       on('[data-to]', 'click', async (b) => { draft.to = b.dataset.to; paint(); });
-      on('[data-when]', 'click', async (b) => { draft.later = b.dataset.when === 'later'; paint(); });
+      on('[data-when]', 'click', async (b) => { draft.mode = b.dataset.when; whenFields(); paint(); });
       on('input[name=g]', 'change', async (el) => { if (el.checked) draft.groups.add(el.value); else draft.groups.delete(el.value); recount(); });
       $('#body').addEventListener('input', (e) => { draft.body = e.target.value; paint(); });
-      $('#when').addEventListener('input', (e) => { draft.when = e.target.value; });
       $('#consent').addEventListener('change', (e) => { draft.consent = e.target.checked; });
       on('#pic', 'change', async (el) => {
         if (!el.files[0]) return;
@@ -264,16 +340,22 @@
       on('#compose', 'submit', async () => {
         if ($('#num').value.trim()) throw new Error('Press Add for the number you typed, or clear it.');
         if (!tidy(draft.body)) throw new Error('Write a message.');
-        if (draft.later && !draft.when) throw new Error('Choose a date and time, or pick Send now.');
+        const when = timing();
         if (draft.numbers.size && !draft.consent) throw new Error('Please tick that the people you typed in agreed to get your texts.');
         const d = data(), c = await call('/compose', d);
         if (!c.recipients) throw new Error('Choose a group with people in it, or add a number.');
-        const when = draft.later ? new Date(draft.when).getTime() : 0;
-        const ok = await confirmBox(draft.later ? 'Schedule this message?' : 'Send this message?', `<b>${plural(c.recipients, 'person', 'people')}</b> × ${plural(c.each, 'credit')} = <b>${plural(c.total, 'credit')}</b>${when ? `<br>${date(when)}` : ''}`, draft.later ? 'Schedule' : 'Send now');
+        const each = `<b>${plural(c.recipients, 'person', 'people')}</b> × ${plural(c.each, 'credit')} = <b>${plural(c.total, 'credit')}</b>`;
+        const list = when.send_ats;
+        const detail = when.repeat ? `${each} each time<br>${esc(ruleText(when.repeat))}${draft.until ? `, until ${esc(new Date(when.repeat.until).toLocaleDateString())}` : ''}`
+          : list ? `${each} each time<br>${list.slice(0, 8).map(date).join('<br>')}${list.length > 8 ? `<br>and ${list.length - 8} more` : ''}${list.length > 1 ? `<br><b>${plural(c.total * list.length, 'credit')}</b> for all ${list.length}` : ''}`
+          : `${each}${when.send_at ? `<br>${date(when.send_at)}` : ''}`;
+        const later = draft.mode !== 'now';
+        const ok = await confirmBox(later ? 'Schedule this message?' : 'Send this message?', detail, later ? 'Schedule' : 'Send now');
         if (!ok) return;
-        await call('/broadcasts/create', { ...d, consent: draft.consent, send_at: when });
-        draft = blank(); toast(when ? 'Scheduled.' : 'On its way.'); location.hash = 'history';
+        const made = await call('/broadcasts/create', { ...d, consent: draft.consent, ...when });
+        draft = blank(); toast(!later ? 'On its way.' : when.repeat ? `Scheduled. First one: ${date(made.send_at)}.` : made.count > 1 ? `${made.count} messages scheduled.` : 'Scheduled.'); location.hash = 'history';
       });
+      whenFields();
       chips(); recount();
     },
 
@@ -365,9 +447,16 @@
           <p class="text" dir="auto">${esc(b.body)}</p>${b.image_url ? '<p class="fine">With a picture</p>' : ''}${b.reply_to ? `<p class="fine">Sent by text from ${fmt(b.reply_to)}${b.fee && used(b) ? `. Includes ${plural(b.fee, 'credit')} for the texts back and forth.` : ''}</p>` : ''}<p class="fine" dir="auto">To ${esc(to(b))}</p>
           <dl><div><dt>${b.status === 'scheduled' ? 'People' : 'Sent'}</dt><dd>${b.status === 'scheduled' ? num(b.recipients) : `${num(b.sent)} of ${num(b.recipients)}`}</dd></div><div><dt>Credits each</dt><dd>${num(b.credits_each)}</dd></div><div><dt>${b.status === 'scheduled' ? 'Will use' : 'Credits used'}</dt><dd>${num(used(b))}</dd></div></dl>
           ${b.failed ? `<p class="fine">${plural(b.failed, 'text')} failed; those credits were returned.</p>` : ''}${b.error ? `<p class="fine warn">${esc(b.error)}</p>` : ''}
-          ${b.status === 'scheduled' ? `<div class="actions"><button class="btn-line sm" data-cancel="${b.id}">Cancel this message</button></div>` : ''}</article>`).join('')
+          ${b.status === 'scheduled' && b.repeat_rule ? `<p class="fine">Repeats: ${esc(ruleText(JSON.parse(b.repeat_rule)))}</p>` : ''}
+          ${b.status === 'scheduled' ? `<div class="actions"><button class="btn-line sm" data-cancel="${b.id}"${b.repeat_rule ? ' data-series' : ''}>${b.repeat_rule ? 'Stop repeating' : 'Cancel this message'}</button></div>`
+            : ['sent', 'failed', 'canceled'].includes(b.status) ? `<div class="actions"><button class="btn-line sm" data-again="${b.id}">Send again</button></div>` : ''}</article>`).join('')
           : empty('Nothing sent yet', 'Your messages will show here.', '<a class="btn" href="#send">Send your first message</a>')}`);
-      on('[data-cancel]', 'click', async (el) => { if (!await confirmBox('Cancel this message?', 'It will not be sent and no credits are used.', 'Cancel message', true)) return; await call('/broadcasts/cancel', { id: el.dataset.cancel }); toast('Canceled.'); route(); });
+      on('[data-again]', 'click', async (el) => { reuse(broadcasts.find((b) => b.id === el.dataset.again), groups); location.hash = 'send'; });
+      on('[data-cancel]', 'click', async (el) => {
+        const series = 'series' in el.dataset;
+        if (!await confirmBox(series ? 'Stop this repeating message?' : 'Cancel this message?', series ? 'No more of these will be sent.' : 'It will not be sent and no credits are used.', series ? 'Stop repeating' : 'Cancel message', true)) return;
+        await call('/broadcasts/cancel', { id: el.dataset.cancel }); toast(series ? 'Stopped.' : 'Canceled.'); route();
+      });
       if (broadcasts.some((b) => b.status === 'sending' || b.status === 'preparing' || (b.status === 'scheduled' && b.send_at <= Date.now()))) setTimeout(() => { if (n === seq) route(); }, 5000);
     },
 

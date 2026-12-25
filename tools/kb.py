@@ -339,7 +339,7 @@ SMS = dict(l=['sms', 'smsportal'], c=['How does texting work?', TEAM])
 add('need_text_blast', ['text blast', 'text blasts', 'sms blast', 'sms blasts', 'bulk sms', 'bulk texts', 'text message donors', 'text our members', 'send texts', 'mass text', 'mass texts', 'mass texting', 'mass sms', 'group text', 'group texting', 'group sms', 'text reminders', 'sms reminders', 'send sms', 'sms', 'texting', 'text message', 'text messages', 'text my shul', 'text the shul', 'broadcast', 'simplesender'],
     "Yes! Everything Shul Texting sends one message to your whole shul, organization or business. Add your people, put them in groups, and send now or later. You can start free.", p=1, **SMS)
 add('sms_how', ['how does texting work', 'how do i send a mass text', 'how to send a text blast', 'how do i send texts'],
-    "Create an account, add or upload your contacts, sort them into groups, then write your message and send it now or schedule it. You see how many credits it uses before you send.", p=2, **SMS)
+    "Create an account, add or upload your contacts, sort them into groups, then write your message and send it now, schedule it for one or more dates, or set it to repeat daily, weekly or monthly. You see how many credits it uses before you send.", p=2, **SMS)
 add('sms_join', ['shortcode', 'short code', 'keyword to join', 'join a group by text', 'text to join', 'sign up by text'],
     "Each group can have its own shortcode. People text it to our number to join, and reply STOP any time to leave.", p=1, **SMS)
 add('sms_bytext', ['send by text', 'send from my phone', 'send from a flip phone', 'trusted number', 'trusted numbers', 'send without a computer'],

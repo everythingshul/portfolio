@@ -119,7 +119,7 @@ PRIVACY = [
 ]
 
 if __name__ == '__main__':
-    page('index.html', 'Group Texting — Everything Shul', 'Mass texts for shuls, organizations and businesses. Upload contacts, make groups, let people join by shortcode, send now or schedule.', LANDING,
+    page('index.html', 'Group Texting — Everything Shul', 'Mass texts for shuls, organizations and businesses. Upload contacts, make groups, let people join by shortcode, send now, schedule or repeat.', LANDING,
          '<script src="config.js"></script>\n<script src="api.js"></script>\n<script src="landing.js"></script>\n')
     page('terms.html', 'Texting Terms — Everything Shul', 'Terms for Everything Shul group texting.', legal('Texting Terms', TERMS))
     page('privacy.html', 'Texting Privacy — Everything Shul', 'How Everything Shul group texting uses information.', legal('Texting Privacy', PRIVACY))

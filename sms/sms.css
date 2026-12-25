@@ -108,7 +108,14 @@ td.plus { color: #8be39f; }
 .compose { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
 .composer h2 { display: flex; align-items: center; gap: 12px; }
 .composer h2 i { font-style: normal; font-family: var(--sans); font-size: 0.85rem; font-weight: 600; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--navy); color: var(--ink); }
-.seg { display: inline-flex; padding: 4px; gap: 4px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 14px; }
+.dates { display: grid; gap: 8px; margin: 10px 0; }
+.daterow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.daterow input { flex: 1 1 130px; width: auto; min-width: 0; }
+.composer > *, .dates { min-width: 0; }
+.days { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 8px; margin: 10px 0; }
+.days .pickrow { padding: 9px 12px; }
+#whenbox label:not(.pickrow) { margin-top: 10px; }
+.seg { flex-wrap: wrap; display: inline-flex; padding: 4px; gap: 4px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 14px; }
 .seg button { border: 0; background: transparent; padding: 8px 18px; border-radius: 7px; color: var(--ink-2); font-weight: 600; font-size: 0.92rem; }
 .seg button.on { background: var(--cyan); color: var(--on-cyan); }
 .picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
