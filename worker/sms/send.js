@@ -34,7 +34,7 @@ async function start(env, b) {
     const text = fullText(a.org, b.body), each = creditsFor(s, text, b.image_url);
     const from = await reserve(env, a.id, n * each + b.fee, `Sent to ${n} ${n === 1 ? 'person' : 'people'}, ${each} each${b.fee ? `, plus ${b.fee} for texting it in` : ''}: “${b.body.length > 40 ? b.body.slice(0, 40) + '…' : b.body}”`);
     await env.DB.batch([
-      stmt(env, `UPDATE broadcasts SET status = 'sending', recipients = ?, credits_each = ?, from_monthly = ?, from_purchased = ?, period_end = ? WHERE id = ?`, n, each, from.monthly, from.purchased, from.period_end, b.id),
+      stmt(env, `UPDATE broadcasts SET status = 'sending', recipients = ?, credits_each = ?, from_monthly = ?, from_topup = ?, from_purchased = ?, period_end = ? WHERE id = ?`, n, each, from.monthly, from.topup, from.purchased, from.period_end, b.id),
       ...(b.reply_to ? [stmt(env, 'INSERT INTO messages (phone, body) VALUES (?, ?)', b.reply_to, sentText(b.group_name, n * each + b.fee))] : []),
       stmt(env, `INSERT INTO messages (broadcast_id, account_id, phone, body, image_url) SELECT ?3, ?1, phone, ?4, ?5 FROM (${audienceSql}) LIMIT ?6`, a.id, b.targets, b.id, text, b.image_url, n),
     ]);
@@ -95,7 +95,7 @@ export async function tick(env) {
 
 /* ---------------- incoming texts ---------------- */
 const STOP = ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT'];
-export const RESERVED = [...STOP, 'START', 'UNSTOP', 'YES', 'NO', 'HELP', 'INFO', 'JOIN'];
+export const RESERVED = [...STOP, 'START', 'UNSTOP', 'YES', 'NO', 'HELP', 'INFO', 'JOIN', 'TOPUP', 'PAY', 'SEND'];
 
 const reply = (env, phone, text) => run(env, 'INSERT INTO messages (phone, body) VALUES (?, ?)', phone, text);
 
@@ -114,7 +114,7 @@ export async function handleText(env, from, body, media = '', voice = false) {
   const [w, w2] = words;
   const group = (kw) => first(env, 'SELECT g.*, a.org FROM groups g JOIN accounts a ON a.id = g.account_id WHERE g.keyword = ? AND a.status = ?', kw || '', 'active');
   // A trusted number is writing messages to send, so only a short command counts as one ("Cancel tonight's class" does not).
-  const sender = await first(env, 'SELECT t.phone, a.id, a.org, a.status, a.verified, a.monthly_credits, a.purchased_credits, a.payg FROM trusted t JOIN accounts a ON a.id = t.account_id WHERE t.phone = ?', from);
+  const sender = await first(env, 'SELECT a.* FROM trusted t JOIN accounts a ON a.id = t.account_id WHERE t.phone = ?', from);
   if (sender) {
     const handled = await handleSender(env, sender, { from, body, media, voice, words });
     if (handled !== null) return handled;

@@ -13,6 +13,10 @@ export const first = (env, sql, ...a) => env.DB.prepare(sql).bind(...a).first();
 export const run = (env, sql, ...a) => env.DB.prepare(sql).bind(...a).run();
 export const stmt = (env, sql, ...a) => env.DB.prepare(sql).bind(...a);
 
+// Credits that can be spent now. Top-ups wait while the monthly plan's payment is failing.
+export const topupCredits = (a) => (a.sub_status === 'past_due' ? 0 : a.topup_credits);
+export const credits = (a) => a.monthly_credits + topupCredits(a) + a.purchased_credits;
+
 // US and Canada numbers only (keeps premium international numbers from being billed to us). Returns 10 digits or ''.
 export const phone10 = (v) => {
   let d = String(v ?? '').replace(/\D/g, '');

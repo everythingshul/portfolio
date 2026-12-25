@@ -209,3 +209,44 @@ dialog .err:empty { display: none; }
   .navbar { gap: 8px; padding-left: 16px; padding-right: 16px; }
   .navbar .brand img { height: 32px; }
 }
+
+/* date picker with Jewish dates */
+dialog.cal { width: min(560px, calc(100vw - 20px)); max-width: none; padding: 0; }
+.cal .in { padding: 16px; }
+.cal header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; text-align: center; }
+.cal header h2 { margin: 0; font-size: 1.35rem; }
+.cal header p { margin: 0; color: var(--ink-2); direction: rtl; min-height: 1.5em; }
+.cal .nav { width: 42px; height: 42px; border-radius: 8px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); font-size: 1.3rem; }
+.cal .g { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cal .g > b { font-size: 0.75rem; color: var(--ink-3); text-align: center; padding: 4px 0; }
+.cal .d { min-height: 64px; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); padding: 5px 5px 4px; display: flex; flex-direction: column; text-align: left; font: inherit; overflow: hidden; cursor: pointer; }
+.cal .d:disabled { opacity: 0.35; cursor: default; }
+.cal .d .t { display: flex; justify-content: space-between; align-items: baseline; gap: 2px; }
+.cal .d em { font-style: normal; font-weight: 700; }
+.cal .d i { font-style: normal; color: #8fd6ff; font-size: 0.88rem; direction: rtl; }
+.cal .d small { font-size: 0.62rem; line-height: 1.2; color: var(--ink-2); margin-top: auto; overflow-wrap: anywhere; }
+.cal .d.rest { background: rgba(37, 169, 234, 0.13); }
+.cal .d.hol small { color: #ffd27a; }
+.cal .d.sel { background: var(--cyan); border-color: var(--cyan); color: var(--on-cyan); }
+.cal .d.sel i, .cal .d.sel small { color: var(--on-cyan); }
+.cal .time { margin-top: 14px; }
+.cal .actions { margin-top: 14px; justify-content: flex-end; }
+.cal footer { padding: 10px 16px; border-top: 1px solid var(--rule); font-size: 0.75rem; color: var(--ink-3); }
+.cal footer a { color: var(--ink-2); text-decoration: underline; }
+.datebtn { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: 44px; padding: 10px 13px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.daterow .datebtn { flex: 1 1 200px; width: auto; }
+.wish { margin-top: 28px; }
+@media (max-width: 480px) {
+  .cal .in { padding: 10px; }
+  .cal .g { gap: 3px; }
+  .cal .d { padding: 4px 3px; min-height: 58px; }
+  .cal .d em { font-size: 0.88rem; }
+  .cal .d i { font-size: 0.75rem; }
+  .cal .d small { font-size: 0.52rem; }
+}
+@media (max-height: 860px) {
+  .cal .in { padding-bottom: 10px; }
+  .cal .d { min-height: 46px; }
+  .cal .time, .cal .actions { margin-top: 8px; }
+  .cal footer { padding-top: 7px; padding-bottom: 7px; }
+}

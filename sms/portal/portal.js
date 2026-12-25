@@ -106,7 +106,27 @@
 
   /* ---------- signed in ---------- */
   const TABS = [['send', 'Send'], ['groups', 'Groups'], ['contacts', 'Contacts'], ['history', 'History'], ['billing', 'Billing'], ['account', 'Account']];
-  const credits = () => me.account.monthly + me.account.purchased;
+  const credits = () => me.account.monthly + (me.account.sub_status === 'past_due' ? 0 : me.account.topup) + me.account.purchased;
+
+  /* ---------- time zone: Eastern unless the account says otherwise ---------- */
+  const ZONES = [['America/New_York', 'Eastern (New York)'], ['America/Chicago', 'Central (Chicago)'], ['America/Denver', 'Mountain (Denver)'], ['America/Phoenix', 'Arizona (Phoenix)'],
+    ['America/Los_Angeles', 'Pacific (Los Angeles)'], ['America/Anchorage', 'Alaska'], ['Pacific/Honolulu', 'Hawaii'], ['America/Toronto', 'Toronto'], ['America/Halifax', 'Atlantic (Halifax)'],
+    ['America/Winnipeg', 'Winnipeg'], ['America/Vancouver', 'Vancouver'], ['Europe/London', 'London'], ['Europe/Brussels', 'Belgium and Central Europe'], ['Asia/Jerusalem', 'Israel (Jerusalem)']];
+  const zoneName = () => ZONES.find(([z]) => z === me.account.tz)?.[1] || me.account.tz;
+  const clockIn = (t) => Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: me.account.tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }).formatToParts(t).map((p) => [p.type, Number(p.value)]));
+  // The moment that a date and clock time mean in the account's time zone.
+  function zoned(d, t) {
+    const offset = (ms) => { const p = clockIn(ms); return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(ms / 6e4) * 6e4; };
+    const wall = Date.parse(`${d}T${t}:00Z`);
+    return wall - offset(wall - offset(wall));
+  }
+  const today = () => { const p = clockIn(Date.now()); return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`; };
+  async function loadMe() { me = await call('/me'); window.ES.zone = me.account.tz; }
+  async function wish() {
+    const sent = await dialog({ title: 'Want a new feature?', ok: 'Send', submit: (v) => call('/feature', v),
+      body: `<label for="idea">Tell us what would help you</label><textarea id="idea" name="idea" dir="auto" maxlength="2000" required></textarea><p class="fine">We get your idea with your name, organization, email and phone.</p>` });
+    if (sent) toast('Sent. Thank you!');
+  }
   function header() {
     nav.innerHTML = `<a class="balance" href="#billing"><b>${num(credits())}</b> credits</a><button class="btn-line sm" id="out">Sign out</button>`;
     document.getElementById('out').onclick = async () => { try { await call('/logout', {}); } catch { /* signed out anyway */ } setToken(''); draft = blank(); location.hash = 'login'; };
@@ -117,7 +137,8 @@
       : !a.verified ? '<div class="note">Confirm your email to start sending. <button class="btn-line sm" id="resend">Send the email again</button></div>'
         : a.sub_status === 'past_due' ? '<div class="note bad">We could not charge your card for your monthly plan. <a href="#billing">Update your card</a></div>' : '';
     app.className = 'app shell';
-    app.innerHTML = `<nav class="side" aria-label="Portal">${TABS.map(([k, l]) => `<a href="#${k}"${k === tab ? ' class="on" aria-current="page"' : ''}>${icon(k)}<span>${l}</span></a>`).join('')}</nav><div class="page">${note}${html}</div>`;
+    app.innerHTML = `<nav class="side" aria-label="Portal">${TABS.map(([k, l]) => `<a href="#${k}"${k === tab ? ' class="on" aria-current="page"' : ''}>${icon(k)}<span>${l}</span></a>`).join('')}</nav><div class="page">${note}${html}<div class="wish"><button type="button" class="btn-line" id="wish">Want a new feature? Let us know!</button></div></div>`;
+    document.getElementById('wish').onclick = wish;
     on('#resend', 'click', async () => { await call('/resend', {}); toast('Email sent.'); });
   }
   const title = (text, sub, actions = '') => `<div class="title"><div><h1>${text}</h1>${sub ? `<p>${sub}</p>` : ''}</div><div class="actions">${actions}</div></div>`;
@@ -146,19 +167,19 @@
   function timing() {
     if (draft.mode === 'once') {
       if (!draft.when) throw new Error('Choose a date and time.');
-      return { send_at: new Date(draft.when).getTime() };
+      return { send_at: zoned(...draft.when.split('T')) };
     }
     if (draft.mode === 'dates') {
       const list = draft.dates.filter((x) => x.d).map((x) => ({ d: x.d, t: draft.same ? draft.time : x.t }));
       if (!list.length) throw new Error('Choose at least one date.');
       if (list.some((x) => !x.t)) throw new Error(draft.same ? 'Choose a time.' : 'Every date needs a time.');
-      return { send_ats: [...new Set(list.map((x) => new Date(`${x.d}T${x.t}`).getTime()))].sort((a, b) => a - b) };
+      return { send_ats: [...new Set(list.map((x) => zoned(x.d, x.t)))].sort((a, b) => a - b) };
     }
     if (draft.mode === 'repeat') {
       if (!draft.time) throw new Error('Choose a time.');
       const days = draft.freq === 'daily' ? [0, 1, 2, 3, 4, 5, 6].filter((d) => !(draft.skipSat && d === 6)) : draft.freq === 'weekly' ? [...draft.weekdays].sort((a, b) => a - b) : [draft.monthday];
       if (!days.length) throw new Error('Choose a day of the week.');
-      return { repeat: { freq: draft.freq, time: draft.time, days, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, until: draft.until ? new Date(`${draft.until}T23:59`).getTime() : 0 } };
+      return { repeat: { freq: draft.freq, time: draft.time, days, tz: me.account.tz, until: draft.until ? zoned(draft.until, '23:59') : 0 } };
     }
     return {};
   }
@@ -234,7 +255,7 @@
         $('#c-afterlabel').textContent = short > 0 ? (payg ? 'Card charged first' : 'Credits missing') : 'Left after sending';
         $('#c-after').textContent = counting ? '…' : short > 0 ? (payg ? money(charge) : num(short)) : num(have - total);
         $('#c-after').className = short > 0 && !payg ? 'warn' : '';
-        $('#c-note').innerHTML = (stopped ? `${plural(stopped, 'number has', 'numbers have')} unsubscribed and will be skipped. ` : '') + (short > 0 && !payg && !counting ? '<a href="#billing">Get more credits</a>' : '');
+        $('#c-note').innerHTML = (stopped ? `${plural(stopped, 'number has', 'numbers have')} unsubscribed and will be skipped. ` : '') + (short > 0 && !payg && !counting ? '<a href="#billing?short=1">Get more credits</a>' : '');
         $('#go').textContent = `${draft.mode === 'now' ? 'Send' : 'Schedule'}${people && !counting ? ` to ${plural(people, 'person', 'people')}` : ''}`;
         $('#go').disabled = uploading;
         app.querySelectorAll('[data-to]').forEach((b) => b.classList.toggle('on', b.dataset.to === tab()));
@@ -246,23 +267,36 @@
       function whenFields() {
         const box = $('#whenbox'), timeField = (label) => `<label for="w-time">${label}</label><input id="w-time" data-k="time" type="time" value="${esc(draft.time)}" />`;
         box.hidden = draft.mode === 'now';
-        box.innerHTML = draft.mode === 'once' ? `<label for="when">Date and time (your local time)</label><input id="when" data-k="when" type="datetime-local" value="${esc(draft.when)}" />`
+        const dateButton = (which, value, empty) => `<button type="button" class="datebtn" data-pick="${which}">${icon('history')}<span>${value || empty}</span></button>`;
+        box.innerHTML = draft.mode === 'once' ? `<label>Date and time, ${esc(zoneName())}</label>${dateButton('once', draft.when && `${window.ESCal.label(draft.when.split('T')[0])}, ${clockText(draft.when.split('T')[1])}`, 'Choose date and time')}`
           : draft.mode === 'dates' ? `<label class="check"><input type="checkbox" data-k="same"${draft.same ? ' checked' : ''} /><span>Same time on all dates</span></label>
-            ${draft.same ? timeField('Time') : ''}
-            <div class="dates">${draft.dates.map((x, i) => `<div class="daterow"><input type="date" data-date="${i}" value="${esc(x.d)}" aria-label="Date ${i + 1}" />${draft.same ? '' : `<input type="time" data-time="${i}" value="${esc(x.t)}" aria-label="Time ${i + 1}" />`}${draft.dates.length > 1 ? `<button type="button" class="btn-ghost sm" data-drop="${i}" aria-label="Remove date ${i + 1}">×</button>` : ''}</div>`).join('')}</div>
+            ${draft.same ? timeField(`Time, ${esc(zoneName())}`) : `<p class="fine">Times are ${esc(zoneName())}.</p>`}
+            <div class="dates">${draft.dates.map((x, i) => `<div class="daterow">${dateButton(i, x.d && `${window.ESCal.label(x.d)}${draft.same || !x.t ? '' : `, ${clockText(x.t)}`}`, draft.same ? 'Choose a date' : 'Choose date and time')}${draft.dates.length > 1 ? `<button type="button" class="btn-ghost sm" data-drop="${i}" aria-label="Remove date ${i + 1}">×</button>` : ''}</div>`).join('')}</div>
             <button type="button" class="btn-line sm" data-adddate>Add a date</button>`
           : draft.mode === 'repeat' ? `<label for="w-freq">How often</label><select id="w-freq" data-k="freq">${[['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly']].map(([v, l]) => `<option value="${v}"${draft.freq === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
             ${draft.freq === 'daily' ? `<label class="check"><input type="checkbox" data-k="skipSat"${draft.skipSat ? ' checked' : ''} /><span>Skip Saturdays</span></label>`
               : draft.freq === 'weekly' ? `<div class="days" role="group" aria-label="Days of the week">${DAYS.map((d, i) => `<label class="pickrow"><input type="checkbox" data-day="${i}"${draft.weekdays.has(i) ? ' checked' : ''} /><span>${d.slice(0, 3)}</span></label>`).join('')}</div>`
               : `<label for="w-md">Day of the month</label><select id="w-md" data-k="monthday">${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}"${draft.monthday === i + 1 ? ' selected' : ''}>${ordinal(i + 1)}</option>`).join('')}</select>${draft.monthday > 28 ? '<p class="fine">In shorter months it goes on the last day.</p>' : ''}`}
-            ${timeField('Time (your local time)')}
-            <label for="w-until">Last day (leave empty to keep going)</label><input id="w-until" data-k="until" type="date" value="${esc(draft.until)}" />` : '';
+            ${timeField(`Time, ${esc(zoneName())}`)}
+            <label>Last day</label>${dateButton('until', draft.until && window.ESCal.label(draft.until), 'No last day')}` : '';
+      }
+      async function pickWhen(which) {
+        const min = today();
+        if (which === 'until') { const r = await window.ESCal.pick({ value: draft.until, min, zone: zoneName(), clear: true }); if (r) draft.until = r.d; }
+        else if (which === 'once') {
+          const [d, t] = draft.when.split('T');
+          const r = await window.ESCal.pick({ value: d, time: t || '09:00', min, zone: zoneName() });
+          if (r) draft.when = `${r.d}T${r.t}`;
+        } else {
+          const x = draft.dates[which];
+          const r = await window.ESCal.pick({ value: x.d, time: draft.same ? null : x.t || draft.time || '09:00', min, zone: zoneName() });
+          if (r) { x.d = r.d; if (!draft.same) x.t = r.t; }
+        }
+        if (n === seq) whenFields();
       }
       $('#whenbox').addEventListener('input', (e) => {
         const el = e.target, k = el.dataset.k;
-        if (el.dataset.date !== undefined) draft.dates[el.dataset.date].d = el.value;
-        else if (el.dataset.time !== undefined) draft.dates[el.dataset.time].t = el.value;
-        else if (el.dataset.day !== undefined) { if (el.checked) draft.weekdays.add(Number(el.dataset.day)); else draft.weekdays.delete(Number(el.dataset.day)); }
+        if (el.dataset.day !== undefined) { if (el.checked) draft.weekdays.add(Number(el.dataset.day)); else draft.weekdays.delete(Number(el.dataset.day)); }
         else if (k) draft[k] = el.type === 'checkbox' ? el.checked : k === 'monthday' ? Number(el.value) : el.value;
         // Turning "same time" off starts each date with the shared time.
         if (k === 'same' && !draft.same) draft.dates.forEach((x) => { x.t = x.t || draft.time; });
@@ -270,7 +304,8 @@
         if (k === 'same' || k === 'freq' || k === 'monthday') whenFields();
       });
       $('#whenbox').addEventListener('click', (e) => {
-        const drop = e.target.closest('[data-drop]');
+        const drop = e.target.closest('[data-drop]'), button = e.target.closest('[data-pick]');
+        if (button) { const w = button.dataset.pick; pickWhen(/^\d+$/.test(w) ? Number(w) : w); return; }
         if (drop) draft.dates.splice(Number(drop.dataset.drop), 1);
         else if (e.target.closest('[data-adddate]') && draft.dates.length < 60) draft.dates.push({ d: '', t: draft.dates.at(-1).t });
         else return;
@@ -346,7 +381,7 @@
         if (!c.recipients) throw new Error('Choose a group with people in it, or add a number.');
         const each = `<b>${plural(c.recipients, 'person', 'people')}</b> × ${plural(c.each, 'credit')} = <b>${plural(c.total, 'credit')}</b>`;
         const list = when.send_ats;
-        const detail = when.repeat ? `${each} each time<br>${esc(ruleText(when.repeat))}${draft.until ? `, until ${esc(new Date(when.repeat.until).toLocaleDateString())}` : ''}`
+        const detail = when.repeat ? `${each} each time<br>${esc(ruleText(when.repeat))}${draft.until ? `, until ${window.ESCal.label(draft.until)}` : ''}`
           : list ? `${each} each time<br>${list.slice(0, 8).map(date).join('<br>')}${list.length > 8 ? `<br>and ${list.length - 8} more` : ''}${list.length > 1 ? `<br><b>${plural(c.total * list.length, 'credit')}</b> for all ${list.length}` : ''}`
           : `${each}${when.send_at ? `<br>${date(when.send_at)}` : ''}`;
         const later = draft.mode !== 'now';
@@ -460,7 +495,7 @@
       if (broadcasts.some((b) => b.status === 'sending' || b.status === 'preparing' || (b.status === 'scheduled' && b.send_at <= Date.now()))) setTimeout(() => { if (n === seq) route(); }, 5000);
     },
 
-    async billing() {
+    async billing(params) {
       const n = seq, d = await call('/billing');
       if (n !== seq) return;
       const a = me.account, p = me.pricing;
@@ -468,27 +503,28 @@
         return `<div class="plan${mine ? ' mine' : ''}"><h3>${esc(x.name)}</h3><div class="price">${money(x.price_cents)}${x.type === 'monthly' ? ' <small>a month</small>' : ''}</div><p>${num(x.credits)} credits</p>${x.blurb ? `<p class="fine">${esc(x.blurb)}</p>` : ''}
         ${mine ? '<p class="current">Your plan</p>' : `<button class="btn wide" data-buy="${x.id}">${x.type === 'monthly' ? (a.sub_status ? 'Switch to this' : 'Subscribe') : 'Buy'}</button>`}</div>`; };
       const list = (type) => d.plans.filter((x) => x.type === type);
+      // Top-ups open once the monthly credits are used up, or when a message needs more than what is left.
+      const topupOpen = (a.sub_status === 'active' || a.sub_status === 'canceling') && (a.monthly === 0 || !!params?.get('short')) && list('monthly').length > 0;
       frame('billing', `${title('Billing', 'Your credits, cards and payments.')}
-        ${stats([[num(credits()), 'credits available'], [num(me.counts.used30), 'used in the last 30 days'], [num(a.monthly), 'monthly credits'], [num(a.purchased), 'prepaid credits']])}
+        ${stats([[num(credits()), 'credits available'], [num(me.counts.used30), 'used in the last 30 days'], [num(a.monthly), 'monthly credits'], ...(a.topup ? [[num(a.topup), 'top-up credits']] : []), [num(a.purchased), 'prepaid credits']])}
         <section class="panel"><h2>Cards on file</h2>${d.cards.length ? d.cards.map((c) => `<div class="cardrow"><div><b>${esc(c.brand)} ending ${esc(c.last4)}</b><small>Expires ${esc(c.exp)}${c.default ? ' · used for charges' : ''}</small></div><div class="actions">${c.default ? '' : `<button class="btn-line sm" data-def="${c.id}">Use for charges</button>`}<button class="btn-ghost sm danger" data-rm="${c.id}">Remove</button></div></div>`).join('') : '<p class="fine">No card saved yet.</p>'}
           <div class="row"><button class="btn-line sm" id="addcard">${icon('plus')}Add a card</button></div><div id="card-box"></div></section>
         ${a.plan ? `<section class="panel"><h2>Monthly plan</h2><p>${esc(a.plan)}, ${money(a.price)} a month. ${a.sub_status === 'canceling' ? `Ends ${date(a.period_end)}.` : `Renews ${date(a.period_end)}.`}</p><div class="row">${a.sub_status === 'canceling' ? '<button class="btn sm" id="resume">Resume plan</button>' : '<button class="btn-ghost sm danger" id="cancel">Cancel plan</button>'}</div></section>` : ''}
-        ${list('monthly').length ? `<h2>Monthly plans</h2><p class="fine">Charged every month until you cancel. Unused monthly credits do not roll over. Switching charges the new plan now and replaces your monthly credits.</p><div class="plans">${list('monthly').map(plan).join('')}</div>` : ''}
+        ${topupOpen ? `<section class="panel" id="topups"><h2>Top up this month</h2><p>${a.monthly ? 'Need more than your monthly credits?' : 'Your monthly credits are used up.'} Add any plan's credits <b>one time</b>. This is not a new subscription and does not change your plan.</p>
+          <p class="fine">Unused top-up credits roll over to the next month only if your monthly plan is still active then. If the plan ends, they end with it.${a.sub_status === 'canceling' ? ` <b>Your plan ends ${date(a.period_end)}.</b>` : ''} Non-refundable.</p>
+          <div class="plans">${list('monthly').map((x) => `<div class="plan"><h3>${esc(x.name)}</h3><div class="price">${money(x.price_cents)} <small>one time</small></div><p>${num(x.credits)} credits</p><button class="btn wide" data-topup="${x.id}">Top up</button></div>`).join('')}</div></section>` : ''}
+        ${list('monthly').length ? `<h2>Monthly plans</h2><p class="fine">Charged every month until you cancel. Unused monthly credits do not roll over (top-up credits do, while your plan is active). Switching charges the new plan now and replaces your monthly credits.</p><div class="plans">${list('monthly').map(plan).join('')}</div>` : ''}
         ${list('onetime').length ? `<h2>One-time packages</h2><div class="plans">${list('onetime').map(plan).join('')}</div>` : ''}
         ${p.payg_enabled ? `<section class="panel"><h2>Pay as you go</h2><p>Add money whenever you like, ${money(p.min)} or more. It becomes credits at ${p.rate}¢ each, and they do not expire.</p>
           <form id="topup"><label for="amount">Amount in dollars</label><div class="addline"><input id="amount" type="number" min="${p.min / 100}" max="5000" step="1" value="${p.min / 100}" required /><button class="btn" type="submit">Add money</button></div><p class="fine" id="gets"></p></form>
           <label class="check"><input type="checkbox" id="auto"${a.payg ? ' checked' : ''} /><span>Automatic top-up: if a message needs more credits than I have, charge my card ${money(Math.max(a.reload, p.min))} (more if the message needs it) and send.</span></label></section>` : ''}
         <section class="panel"><h2>Credit history</h2>${table(['Date', 'What happened', 'Credits'], d.ledger.map((x) => `<tr><td class="nowrap">${date(x.at)}</td><td dir="auto">${esc(x.reason)}</td><td class="${x.delta > 0 ? 'plus' : ''}">${x.delta > 0 ? '+' : ''}${num(x.delta)}</td></tr>`), 'Nothing yet.')}</section>
         <section class="panel"><h2>Payments</h2>${table(['Date', 'For', 'Amount', 'Status'], d.payments.map((x) => `<tr><td class="nowrap">${date(x.created)}</td><td>${esc(x.description)}</td><td>${money(x.amount_cents)}</td><td>${esc(x.status)}</td></tr>`), 'No payments yet.')}</section>`);
-      const again = async (msg) => { if (msg) toast(msg); me = await call('/me'); header(); await views.billing(); };
+      const again = async (msg) => { if (msg) toast(msg); await loadMe(); header(); await views.billing(); };
       on('#addcard', 'click', () => addCard(again));
       on('[data-def]', 'click', async (b) => { await call('/cards/default', { id: b.dataset.def }); await again('Saved.'); });
       on('[data-rm]', 'click', async (b) => { if (!await confirmBox('Remove this card?', 'It will no longer be charged.', 'Remove', true)) return; await call('/cards/remove', { id: b.dataset.rm }); await again('Card removed.'); });
-      on('[data-buy]', 'click', async (b) => {
-        const x = d.plans.find((y) => y.id === b.dataset.buy);
-        if (!d.cards.length) throw new Error('Add a card first.');
-        if (!await confirmBox(`${x.type === 'monthly' ? 'Subscribe to' : 'Buy'} ${esc(x.name)}?`, `Your card is charged <b>${money(x.price_cents)}</b>${x.type === 'monthly' ? ' now and every month until you cancel' : ' once'}. Payments are non-refundable.`, `Pay ${money(x.price_cents)}`)) return;
-        let r = await call('/buy', { plan_id: x.id, accept: true });
+      const finish = async (r) => {
         if (r.client_secret) {
           const stripe = await stripeJs((await call('/cards/setup', {})).pk);
           const res = await stripe.handleNextAction({ clientSecret: r.client_secret });
@@ -496,6 +532,18 @@
           r = await call('/buy/confirm', { payment_id: r.payment_id });
         }
         await again(r.paid ? 'Thank you. Your credits are ready.' : 'Your payment is processing.');
+      };
+      on('[data-buy]', 'click', async (b) => {
+        const x = d.plans.find((y) => y.id === b.dataset.buy);
+        if (!d.cards.length) throw new Error('Add a card first.');
+        if (!await confirmBox(`${x.type === 'monthly' ? 'Subscribe to' : 'Buy'} ${esc(x.name)}?`, `Your card is charged <b>${money(x.price_cents)}</b>${x.type === 'monthly' ? ' now and every month until you cancel' : ' once'}. Payments are non-refundable.`, `Pay ${money(x.price_cents)}`)) return;
+        await finish(await call('/buy', { plan_id: x.id, accept: true }));
+      });
+      on('[data-topup]', 'click', async (b) => {
+        const x = d.plans.find((y) => y.id === b.dataset.topup), card = d.cards.find((c) => c.default);
+        if (!card) throw new Error('Add a card first.');
+        if (!await confirmBox('Confirm your top-up', `<b>One-time payment of ${money(x.price_cents)}</b> to your ${esc(card.brand)} ending ${esc(card.last4)}, for ${num(x.credits)} credits.<br><br>This is a top-up, not a new subscription. Unused top-up credits roll over only if your monthly plan is still active the next month.${a.sub_status === 'canceling' ? ` <b>Your plan ends ${date(a.period_end)}, and these credits end with it.</b>` : ''}<br><br>Non-refundable.`, `Pay ${money(x.price_cents)}`)) return;
+        await finish(await call('/buy', { plan_id: x.id, topup: true, accept: true }));
       });
       on('#cancel', 'click', async () => { if (!await confirmBox('Cancel your plan?', 'It stays active until the end of the paid month. There are no refunds.', 'Cancel plan', true)) return; await call('/plan/cancel', {}); await again('Your plan will not renew.'); });
       on('#resume', 'click', async () => { await call('/plan/resume', {}); await again('Your plan will renew.'); });
@@ -505,14 +553,7 @@
         if (!d.cards.length) throw new Error('Add a card first.');
         const cents = Math.round(Number($('#amount').value) * 100);
         if (!await confirmBox('Add money?', `Your card is charged <b>${money(cents)}</b> once for ${num(Math.floor(cents / p.rate))} credits. Payments are non-refundable.`, `Pay ${money(cents)}`)) return;
-        let r = await call('/topup', { amount_cents: cents, accept: true });
-        if (r.client_secret) {
-          const stripe = await stripeJs((await call('/cards/setup', {})).pk);
-          const res = await stripe.handleNextAction({ clientSecret: r.client_secret });
-          if (res.error) throw new Error(res.error.message);
-          r = await call('/buy/confirm', { payment_id: r.payment_id });
-        }
-        await again(r.paid ? 'Thank you. Your credits are ready.' : 'Your payment is processing.');
+        await finish(await call('/topup', { amount_cents: cents, accept: true }));
       });
       on('#auto', 'change', async (el) => {
         const on_ = el.checked, cents = Math.max(p.min, Math.round(Number($('#amount').value) * 100) || 0);
@@ -525,10 +566,13 @@
     async account() {
       const a = me.account;
       frame('account', `${title('Account', esc(a.email))}<section class="panel narrow"><form id="pf">${field('name', 'Your name', 'text', `required value="${esc(a.name)}"`)}${field('org', 'Organization name (shown on every text)', 'text', `required maxlength="40" dir="auto" value="${esc(a.org)}"`)}<div class="row"><button class="btn" type="submit">Save</button></div></form></section>
+        <section class="panel narrow"><h2>Time zone</h2><p>Scheduled and repeating messages go by this time zone. Messages already scheduled keep their times.</p>
+          <form id="zone"><label for="tz">Time zone</label><select id="tz" name="tz">${ZONES.map(([z, l]) => `<option value="${z}"${z === a.tz ? ' selected' : ''}>${l}</option>`).join('')}</select><div class="row"><button class="btn" type="submit">Save</button></div></form></section>
         <section class="panel narrow"><h2>Send by text</h2><p>Up to 3 trusted numbers can send by texting your message${me.number ? ` to <b>${fmt(me.number)}</b>` : ' to our number'}. We reply with the cost, and it goes out after you reply SEND.</p>
           <p class="fine">Nothing is charged unless it is sent. A sent one also uses credits for the texts back and forth.</p>
           ${me.trusted.map((t) => `<div class="cardrow"><div><b>${fmt(t.phone)}</b><small>${esc(t.name || '')}</small></div><button class="btn-ghost sm danger" data-untrust="${t.phone}">Remove</button></div>`).join('')}
-          ${me.trusted.length < 3 ? `<form id="trust">${field('tphone', 'Mobile number', 'tel', 'required')}${field('tname', 'Whose it is (optional)', 'text', 'maxlength="40" dir="auto"')}<div class="row"><button class="btn-line" type="submit">${icon('plus')}Add trusted number</button></div></form>` : ''}</section>
+          ${me.trusted.length < 3 ? `<form id="trust">${field('tphone', 'Mobile number', 'tel', 'required')}${field('tname', 'Whose it is (optional)', 'text', 'maxlength="40" dir="auto"')}<div class="row"><button class="btn-line" type="submit">${icon('plus')}Add trusted number</button></div></form>` : ''}
+          <label class="check"><input type="checkbox" id="smstopup"${a.sms_topup ? ' checked' : ''} /><span>Let my trusted numbers top up by texting TOPUP. It charges the card on file, after they reply with the amount and the card's last four digits.</span></label></section>
         <section class="panel narrow" id="own-number"><h2>Your own number</h2><p>Send from a number that is only yours, for <b>$4.99 a month</b>. Send us a request and we will get back to you by email. Nothing is charged now.</p>
           <div class="row"><button class="btn" id="getnumber">Request your own number</button></div></section>
         <p><a href="../terms.html">Terms</a> · <a href="../privacy.html">Privacy</a></p>`);
@@ -537,10 +581,12 @@
           body: `<p>$4.99 a month. We get your name, organization, email and phone, and reply to ${esc(a.email)}.</p>` });
         if (sent) toast('Request sent. We will email you.');
       });
-      const again = async (msg) => { toast(msg); me = await call('/me'); await views.account(); };
+      const again = async (msg) => { toast(msg); await loadMe(); await views.account(); };
+      on('#zone', 'submit', async (f) => { await call('/timezone', vals(f)); await again('Time zone saved.'); });
+      on('#smstopup', 'change', async (el) => { await call('/sms-topup', { on: el.checked }); await loadMe(); toast('Saved.'); });
       on('#trust', 'submit', async (f) => { const v = vals(f); await call('/trusted/add', { phone: v.tphone, name: v.tname }); await again('Added.'); });
       on('[data-untrust]', 'click', async (b) => { if (!await confirmBox('Remove this number?', 'It can no longer send by text.', 'Remove', true)) return; await call('/trusted/remove', { phone: b.dataset.untrust }); await again('Removed.'); });
-      on('#pf', 'submit', async (f) => { await call('/profile', vals(f)); me = await call('/me'); toast('Saved.'); });
+      on('#pf', 'submit', async (f) => { await call('/profile', vals(f)); await loadMe(); toast('Saved.'); });
     },
   };
 
@@ -600,7 +646,7 @@
       if (!token) return authView(['signup', 'login', 'forgot'].includes(name) ? name : 'login', raw);
       const fresh = await call('/me');
       if (n !== seq) return;
-      me = fresh; header();
+      me = fresh; window.ES.zone = me.account.tz; header();
       await (views[name] || views.send)(new URLSearchParams(query || ''));
     } catch (e) {
       if (token || !location.hash.startsWith('#login')) app.innerHTML = `<div class="note bad">${esc(e.message)}</div>`;

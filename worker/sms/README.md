@@ -16,6 +16,8 @@ Pages: `/sms/` (public), `/sms/portal/` (customers), `/sms/admin/` (owner). This
 - Pay as you go is prepaid ($10 minimum, a setting). Optional automatic top-up charges the card when a message needs more credits than are left.
 - Sending by text (`bytext.js`): up to 3 trusted numbers per account text a message, pick a group if there is more than one, and reply SEND (or NO; CANCEL also works while a message is waiting). Charged only when sent, including the texts back and forth.
 - "Sent" means SimpleSender accepted it (their API reports no delivery receipts).
+- Top-ups (`topup_credits`): a subscriber buys any monthly plan's credits once; they roll over only while the plan lasts. By text (`topup.js`): a trusted number sends TOPUP, picks one, and confirms with `PAY <amount> <last 4>`; accounts can turn this off.
+- Times are in the account's time zone (Eastern unless changed). The date picker (`sms/portal/calendar.js`) shows Jewish dates from the Hebcal.com API (CC BY 4.0, credited in the pop-up and terms).
 - US and Canada numbers only.
 
 ## Free plan limits

@@ -1,10 +1,12 @@
 // What a signed-in customer can do. Incoming texts are never returned from here.
-import { fail, id, sha, clean, oneLine, phone10, all, first, run, stmt, settings, limit, email, safeEqual, fullText, measure, creditsFor } from './lib.js';
+import { fail, id, sha, clean, oneLine, phone10, all, first, run, stmt, settings, limit, email, safeEqual, fullText, measure, creditsFor, credits } from './lib.js';
 import * as bill from './billing.js';
 import { audienceSql, RESERVED } from './send.js';
 import { cleanRule, nextTime } from './repeat.js';
 
-export const TERMS_VERSION = '2026-12-23';
+export const TERMS_VERSION = '2026-12-25';
+const ZONE = 'America/New_York';   // Eastern, unless the account chooses another
+const zoneOk = (tz) => { try { return !!new Intl.DateTimeFormat('en-US', { timeZone: tz }) && /^[A-Za-z_]+(\/[A-Za-z_+\-0-9]+)+$/.test(tz); } catch { return false; } };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 async function token(env, accountId, kind, days) {
@@ -132,7 +134,7 @@ async function createBroadcast(env, a, b) {
   if (c.numbers.length && !b.consent) throw fail('Please confirm the people you typed in agreed to get your texts.');
   const image = b.image_url && /^https:\/\/[^\s"'<>]+$/.test(b.image_url) ? b.image_url : null;
   // When: now, one time, several chosen dates, or a repeating rule.
-  const rule = b.repeat ? cleanRule(b.repeat) : null;
+  const rule = b.repeat ? cleanRule({ ...b.repeat, tz: a.tz || ZONE }) : null;
   let times = [];
   if (rule) {
     const t = nextTime(rule, Date.now());
@@ -147,7 +149,7 @@ async function createBroadcast(env, a, b) {
     if (!times.length) times = [Date.now()];
   }
   if ((await first(env, `SELECT COUNT(*) c FROM broadcasts WHERE account_id = ? AND status = 'scheduled'`, a.id)).c + times.length > 200) throw fail('You have too many messages waiting. Cancel some first.');
-  const have = a.monthly_credits + a.purchased_credits;
+  const have = credits(a);
   if (c.total > have && !bill.autoOn(a, c.s)) throw fail(`Not enough credits: this needs ${c.total}, you have ${have}.`, 402);
   const made = times.map((t) => ({ id: id(), t }));
   await env.DB.batch(made.map((m) => stmt(env, `INSERT INTO broadcasts (id, account_id, body, image_url, targets, send_at, status, recipients, credits_each, created, repeat_rule) VALUES (?,?,?,?,?,?,'scheduled',?,?,?,?)`,
@@ -175,7 +177,7 @@ export async function portalRoutes(env, request, a, path, url, b) {
     const counts = await first(env, `SELECT (SELECT COUNT(*) FROM contacts WHERE account_id = ?1) contacts, (SELECT COUNT(*) FROM groups WHERE account_id = ?1) groups,
       (SELECT COALESCE(SUM(sent),0) FROM broadcasts WHERE account_id = ?1) sent, (SELECT COUNT(*) FROM broadcasts WHERE account_id = ?1 AND status = 'scheduled') scheduled,
       (SELECT COALESCE(-SUM(delta),0) FROM ledger WHERE account_id = ?1 AND at > ?2 AND (reason LIKE 'Sent%' OR reason LIKE 'Returned%')) used30`, a.id, Date.now() - 30 * 864e5);
-    return { account: { email: a.email, name: a.name, org: a.org, verified: !!a.verified, status: a.status, monthly: a.monthly_credits, purchased: a.purchased_credits, payg: !!a.payg, reload: a.reload_cents,
+    return { account: { email: a.email, name: a.name, org: a.org, verified: !!a.verified, status: a.status, monthly: a.monthly_credits, purchased: a.purchased_credits, topup: a.topup_credits, tz: a.tz || ZONE, sms_topup: !!a.sms_topup, payg: !!a.payg, reload: a.reload_cents,
       plan_id: a.plan_id, plan: a.plan_name, price: a.sub_price, sub_status: a.sub_status, period_end: a.period_end }, counts,
       number: s.sms_number, trusted: await all(env, 'SELECT phone, name FROM trusted WHERE account_id = ? ORDER BY created', a.id),
       pricing: { payg_enabled: s.payg_enabled === '1', rate: Number(s.payg_rate_cents), min: Number(s.topup_min_cents), mms: Number(s.mms_credits), gsm: Number(s.gsm_chars), uni: Number(s.uni_chars) } };
@@ -235,6 +237,19 @@ export async function portalRoutes(env, request, a, path, url, b) {
   if (path === '/plan/resume') { await run(env, `UPDATE accounts SET sub_status = 'active' WHERE id = ? AND sub_status = 'canceling'`, a.id); return { ok: true }; }
   if (path === '/topup') return bill.topup(env, a, b);
   if (path === '/payg') return bill.autoTopup(env, a, b);
+  if (path === '/timezone') {
+    if (!zoneOk(String(b.tz))) throw fail('Choose a time zone from the list.');
+    await run(env, 'UPDATE accounts SET tz = ? WHERE id = ?', String(b.tz), a.id); return { ok: true };
+  }
+  if (path === '/sms-topup') { await run(env, 'UPDATE accounts SET sms_topup = ? WHERE id = ?', b.on ? 1 : 0, a.id); return { ok: true }; }
+  if (path === '/feature') {
+    const idea = clean(b.idea, 2000);
+    if (idea.length < 5) throw fail('Tell us a bit about what you would like.');
+    await limit(env, 'feature:' + a.id, 5, 864e5);
+    const ok = await email(env, env.ADMIN_EMAIL, `Feature idea: ${a.org}`, [...idea.split('\n').filter(Boolean), `From: ${a.name}, ${a.org}`, `Email: ${a.email}`, `Phone: ${a.phone || 'none'}`, 'Reply to this email to answer them.'], null, a.email);
+    if (!ok) throw fail('We could not send it. Please email us instead.', 502);
+    return { ok: true };
+  }
   if (path === '/number/request') {
     await limit(env, 'number:' + a.id, 3, 864e5);
     const ok = await email(env, env.ADMIN_EMAIL, `Own number request: ${a.org}`, [`${a.org} asks for their own number ($4.99 a month). Nothing has been charged.`,

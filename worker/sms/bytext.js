@@ -1,7 +1,8 @@
 // Sending by text: a trusted number texts our number, picks a group if there is more than one, is told the cost and replies SEND.
 // Nothing is charged unless it is sent. Then the whole conversation is charged too: their texts, our replies and the confirmation.
-import { id, all, first, run, settings, limit, fullText, creditsFor } from './lib.js';
+import { id, all, first, run, settings, limit, fullText, creditsFor, credits } from './lib.js';
 import { autoOn } from './billing.js';
+import { topupByText } from './topup.js';
 
 const KEEP = 36e5;   // a message waits an hour for its SEND
 const short = (v) => (v.length > 30 ? v.slice(0, 30) + '…' : v);
@@ -38,6 +39,8 @@ export async function handleSender(env, a, { from, body, media, voice, words }) 
   const s = await settings(env);
   const word = words.length === 1 && !media ? words[0] : '';
   let d = await first(env, 'SELECT * FROM drafts WHERE phone = ? AND account_id = ? AND at > ?', from, a.id, Date.now() - KEEP);
+  const topped = await topupByText(env, a, s, { from, body, media, words, draft: d });
+  if (topped !== null) return topped;
   if (d && (word === 'NO' || word === 'CANCEL')) { await drop(env, from); await reply(env, from, 'Canceled. Nothing was sent or charged.'); return 'canceled'; }
   if (await first(env, 'SELECT 1 x FROM optouts WHERE phone = ?', from)) return null;
   if (!media && words.length <= 2 && ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT'].includes(words[0])) { await drop(env, from); return null; }
@@ -52,8 +55,8 @@ export async function handleSender(env, a, { from, body, media, voice, words }) 
     const g = (await groupsOf(env, a.id)).find((x) => x.id === d.group_id);
     if (!g || !g.n) { await drop(env, from); return say('That group has nobody to send to. Nothing was charged.', 'refused'); }
     const send = g.n * creditsFor(s, fullText(a.org, d.body), d.image_url);
-    const fee = d.fee + creditsFor(s, 'SEND') + creditsFor(s, sentText(g.name, send)), total = send + fee, have = a.monthly_credits + a.purchased_credits;
-    if (total > have && !autoOn(a, s)) return say(`Not enough credits: this needs ${total}, you have ${have}. Add credits online, then reply SEND.`, 'not enough credits');
+    const fee = d.fee + creditsFor(s, 'SEND') + creditsFor(s, sentText(g.name, send)), total = send + fee, have = credits(a);
+    if (total > have && !autoOn(a, s)) return say(`Not enough credits: this needs ${total}, you have ${have}. Reply TOPUP to add credits${a.sms_topup ? '' : ' online'}, then reply SEND.`, 'not enough credits');
     // Taken off the list first, so a second SEND cannot send it twice.
     const taken = await run(env, 'DELETE FROM drafts WHERE phone = ? AND at = ?', from, d.at);
     if (!taken.meta.changes) return 'repeat';

@@ -87,14 +87,14 @@ await api('/buy', { plan_id: monthly.id, accept: true }, token);
 let me = (await api('/me', null, token)).account;
 assert.equal(me.monthly, 500); assert.equal(me.sub_status, 'active');
 await api('/cards/remove', { id: 'pm_1' }, token, 400);   // needed for the plan
-const renew = async () => { db.prepare('UPDATE accounts SET period_end = ?, sub_retry = 0 WHERE email = ?').run(Date.now() - 1000, 'a@example.com'); t.store.set('billingDue', 0); await t.drain(); return (await api('/me', null, token)).account; };
+const renewPlan = async () => { db.prepare('UPDATE accounts SET period_end = ?, sub_retry = 0 WHERE email = ?').run(Date.now() - 1000, 'a@example.com'); t.store.set('billingDue', 0); await t.drain(); return (await api('/me', null, token)).account; };
 db.prepare('UPDATE accounts SET monthly_credits = 7 WHERE email = ?').run('a@example.com');
-me = await renew(); assert.equal(me.monthly, 500); assert.ok(me.period_end > Date.now() + 25 * 864e5);
-world.decline = true; me = await renew(); assert.equal(me.monthly, 0); assert.equal(me.sub_status, 'past_due'); world.decline = false;
-me = await renew(); assert.equal(me.sub_status, 'active'); assert.equal(me.monthly, 500);
+me = await renewPlan(); assert.equal(me.monthly, 500); assert.ok(me.period_end > Date.now() + 25 * 864e5);
+world.decline = true; me = await renewPlan(); assert.equal(me.monthly, 0); assert.equal(me.sub_status, 'past_due'); world.decline = false;
+me = await renewPlan(); assert.equal(me.sub_status, 'active'); assert.equal(me.monthly, 500);
 await api('/plan/cancel', {}, token);
 const before = world.charges.length;
-me = await renew(); assert.equal(me.sub_status, null); assert.equal(me.monthly, 0); assert.equal(world.charges.length, before);
+me = await renewPlan(); assert.equal(me.sub_status, null); assert.equal(me.monthly, 0); assert.equal(world.charges.length, before);
 
 // pay as you go is prepaid: $10 at least, and automatic top-up charges before sending
 const creditsNow = async () => { const x = (await api('/me', null, token)).account; return x.monthly + x.purchased; };
@@ -216,5 +216,54 @@ assert.equal(at({ freq: 'daily', time: '08:00', days: [0, 1, 2, 3, 4, 5] }, '202
 assert.equal(at({ freq: 'weekly', time: '20:30', days: [2] }, '2027-01-01T00:00:00Z'), '2027-01-06T01:30:00.000Z');
 assert.equal(at({ freq: 'monthly', time: '09:00', days: [31] }, '2027-02-01T12:00:00Z'), '2027-02-28T14:00:00.000Z');
 assert.equal(nextTime({ freq: 'daily', time: '08:00', days: [1], tz: 'America/New_York', until: 1 }, Date.now()), 0);
+
+
+// time zone: Eastern by default, or the one chosen
+assert.equal((await api('/me', null, token)).account.tz, 'America/New_York');
+await api('/timezone', { tz: 'Mars/Base' }, token, 400);
+await api('/timezone', { tz: 'Asia/Jerusalem' }, token);
+await api('/broadcasts/create', { ...one1, repeat: { freq: 'daily', time: '08:00', days: [1], tz: 'America/New_York' } }, token);
+assert.equal(JSON.parse(pending()[0].repeat_rule).tz, 'Asia/Jerusalem');
+db.prepare('DELETE FROM broadcasts').run();
+
+// feature ideas reach the owner, who can reply
+await api('/feature', { idea: '' }, token, 400);
+await api('/feature', { idea: 'Voice calls please' }, token);
+assert.match(world.emails.at(-1).subject, /Feature idea/); assert.equal(world.emails.at(-1).replyTo.email, 'a@example.com');
+
+// top-ups: a plan's credits once, rolling over only while the plan lasts
+const row = () => db.prepare('SELECT * FROM accounts WHERE id = ?').get(aid);
+await api('/buy', { plan_id: monthly.id, topup: true, accept: true }, token, 400);   // no plan yet
+await api('/buy', { plan_id: monthly.id, accept: true }, token);
+await api('/buy', { plan_id: monthly.id, topup: true, accept: true }, token);
+assert.equal(row().topup_credits, 500); assert.equal(row().monthly_credits, 500); assert.equal(row().sub_status, 'active');
+await renewPlan(); assert.equal(row().topup_credits, 500, 'rolls over with an active plan'); assert.equal(row().monthly_credits, 500);
+
+// topping up by text
+await api('/trusted/add', { phone: boss }, token);
+db.prepare('DELETE FROM drafts').run(); db.prepare('DELETE FROM inbound').run();
+assert.match((await say('topup'))[0], /You still have/);
+db.prepare('UPDATE accounts SET monthly_credits = 0, topup_credits = 0, purchased_credits = 0 WHERE id = ?').run(aid);
+got = await say('TOPUP'); assert.match(got[0], /1\) 500 credits, \$20\.00/);
+got = await say('1'); assert.match(got[0], /Charge \$20\.00 to visa ending 4242 for 500 credits/i); assert.match(got[0], /PAY 20\.00 4242/);
+const charges = world.charges.length;
+assert.match((await say('PAY 20.00 1111'))[0], /does not match/);
+assert.match((await say('PAY 10.00 4242'))[0], /does not match/);
+assert.equal(world.charges.length, charges);
+got = await say('pay $20 4242'); assert.match(got[0], /Charged \$20\.00 to your card ending 4242\. 500 credits added/);
+assert.equal(world.charges.length, charges + 1); assert.equal(row().topup_credits, 500);
+assert.match((await say('PAY 20.00 4242'))[0], /No top-up is waiting/);
+assert.equal(world.charges.length, charges + 1);
+db.prepare('UPDATE accounts SET topup_credits = 0 WHERE id = ?').run(aid);
+await say('TOPUP'); await say('1');
+for (let i = 0; i < 3; i++) got = await say('PAY 1.00 0000');
+assert.match(got[0], /canceled and nothing was charged/);
+await api('/sms-topup', { on: false }, token);
+assert.match((await say('TOPUP'))[0], /turned off/);
+
+// ending the plan ends the top-ups
+db.prepare('UPDATE accounts SET topup_credits = 300 WHERE id = ?').run(aid);
+await api('/plan/cancel', {}, token); await renewPlan();
+assert.equal(row().topup_credits, 0); assert.equal(row().sub_status, null);
 
 console.log('All texting tests passed.');

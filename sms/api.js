@@ -3,7 +3,7 @@
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = (c) => '$' + (c / 100).toFixed(2);
   const num = (n) => Number(n || 0).toLocaleString('en-US');
-  const date = (ms) => (ms ? new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+  const date = (ms) => (ms ? new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: window.ES?.zone }) : '');
   async function api(path, body, token) {
     if (!window.SMS_API) throw new Error('Texting is not switched on yet. Please check back soon.');
     const isForm = body instanceof FormData;

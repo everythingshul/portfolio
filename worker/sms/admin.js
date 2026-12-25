@@ -33,7 +33,7 @@ export async function adminRoutes(env, method, path, url, b) {
     else await run(env, 'INSERT INTO plans (type, name, price_cents, credits, blurb, active, sort, id) VALUES (?,?,?,?,?,?,?,?)', ...p, id());
     return { ok: true };
   }
-  if (path === '/admin/accounts') return { accounts: await all(env, `SELECT a.id, a.email, a.name, a.org, a.phone, a.status, a.verified, a.monthly_credits, a.purchased_credits, a.payg, a.plan_name, a.sub_status, a.created,
+  if (path === '/admin/accounts') return { accounts: await all(env, `SELECT a.id, a.email, a.name, a.org, a.phone, a.status, a.verified, a.monthly_credits, a.topup_credits, a.purchased_credits, a.payg, a.plan_name, a.sub_status, a.created,
     (SELECT COALESCE(SUM(sent),0) FROM broadcasts b WHERE b.account_id = a.id) sent, (SELECT group_concat(COALESCE(keyword, name), ', ') FROM groups g WHERE g.account_id = a.id) groups FROM accounts a ORDER BY created DESC LIMIT 500`) };
   if (path === '/admin/account') {
     const a = await first(env, 'SELECT id FROM accounts WHERE id = ?', b.id || '');
