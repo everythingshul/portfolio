@@ -1,8 +1,28 @@
 // Owner-only (Bearer ADMIN_TOKEN): pricing, packages, accounts, and the only view of incoming texts.
-import { fail, id, clean, oneLine, phone10, all, first, run, stmt, settings, DEFAULTS } from './lib.js';
+import { fail, id, clean, oneLine, phone10, all, first, run, stmt, settings, DEFAULTS, sha } from './lib.js';
 import { numberCharge, numberDeclined } from './billing.js';
+import { TERMS_VERSION } from './portal.js';
 
 const int = (v, min, max, label) => { const n = Math.round(Number(v)); if (!Number.isFinite(n) || n < min || n > max) throw fail(`Check the ${label}.`); return n; };
+
+const FOREVER = Date.UTC(2126, 0, 1);
+// The owner's own texting account: an ordinary account (contacts, history, credit ledger) that is never charged.
+// Its credits are filled up here, and only the admin password can make or open it this way.
+async function house(env) {
+  let a = await first(env, 'SELECT * FROM accounts WHERE house = 1') || await first(env, 'SELECT * FROM accounts WHERE email = ?', env.ADMIN_EMAIL);
+  if (!a) {
+    const aid = id(), salt = id();
+    await run(env, 'INSERT INTO accounts (id, email, salt, hash, name, org, created) VALUES (?,?,?,?,?,?,?)', aid, env.ADMIN_EMAIL, salt, await sha(salt + id() + id()), 'Everything Shul', 'Everything Shul', Date.now());
+    a = await first(env, 'SELECT * FROM accounts WHERE id = ?', aid);
+  }
+  await run(env, `UPDATE accounts SET house = 1, verified = 1, status = 'active', terms_version = ?, terms_at = ?, test_students = 1000000 WHERE id = ?`, TERMS_VERSION, Date.now(), a.id);
+  const add = 1000000 - a.purchased_credits;
+  if (a.purchased_credits < 100000) await env.DB.batch([stmt(env, 'UPDATE accounts SET purchased_credits = purchased_credits + ? WHERE id = ?', add, a.id),
+    stmt(env, 'INSERT INTO ledger (account_id, delta, reason, at) VALUES (?,?,?,?)', a.id, add, 'Admin account: no charge', Date.now())]);
+  const token = id() + id();
+  await run(env, `INSERT INTO tokens (hash, account_id, kind, expires) VALUES (?,?,'session',?)`, await sha(token), a.id, Date.now() + 30 * 864e5);
+  return { token };
+}
 
 export async function adminRoutes(env, method, path, url, b) {
   if (path === '/admin/overview') {
@@ -13,6 +33,7 @@ export async function adminRoutes(env, method, path, url, b) {
       (SELECT COALESCE(SUM(amount_cents),0) FROM payments WHERE status = 'paid') revenue`),
       ready: { number: !!(await settings(env)).sms_number, sending: !!env.SMS_API_KEY, webhook: !!env.SMS_WEBHOOK_SECRET, ...(env.MAIN ? await env.MAIN.ready() : { cards: !!env.STRIPE_SECRET_KEY, email: !!env.BREVO_API_KEY }) } };
   }
+  if (path === '/admin/house' && method === 'POST') return house(env);
   if (path === '/admin/settings' && method === 'GET') return { settings: await settings(env) };
   if (path === '/admin/settings') {
     const out = {};
@@ -35,7 +56,7 @@ export async function adminRoutes(env, method, path, url, b) {
     else await run(env, 'INSERT INTO plans (type, name, price_cents, credits, blurb, active, sort, id) VALUES (?,?,?,?,?,?,?,?)', ...p, id());
     return { ok: true };
   }
-  if (path === '/admin/accounts') return { accounts: await all(env, `SELECT a.id, a.email, a.name, a.org, a.phone, a.status, a.verified, a.monthly_credits, a.topup_credits, a.purchased_credits, a.payg, a.plan_name, a.sub_status, a.created, a.own_number, a.num_status, a.num_until, a.num_agreed,
+  if (path === '/admin/accounts') return { accounts: await all(env, `SELECT a.id, a.email, a.name, a.org, a.phone, a.status, a.verified, a.monthly_credits, a.topup_credits, a.purchased_credits, a.payg, a.plan_name, a.sub_status, a.created, a.own_number, a.num_status, a.num_until, a.num_agreed, a.house,
     (SELECT COALESCE(SUM(sent),0) FROM broadcasts b WHERE b.account_id = a.id) sent, (SELECT group_concat(COALESCE(keyword, name), ', ') FROM groups g WHERE g.account_id = a.id) groups FROM accounts a ORDER BY created DESC LIMIT 500`) };
   if (path === '/admin/account') {
     const a = await first(env, 'SELECT * FROM accounts WHERE id = ?', b.id || '');
@@ -46,7 +67,9 @@ export async function adminRoutes(env, method, path, url, b) {
       if (b.own_number && !v) throw fail('Enter a US or Canada number.');
       if (v && v === (await settings(env)).sms_number) throw fail('That is the shared number.');
       if (v && await first(env, 'SELECT 1 x FROM accounts WHERE own_number = ? AND id != ?', v, a.id)) throw fail('Another account has that number.', 409);
-      if (v) await run(env, 'UPDATE accounts SET own_number = ? WHERE id = ?', v, a.id);
+      // The owner's own account needs no card: its number works straight away.
+      if (v && a.house) await run(env, `UPDATE accounts SET own_number = ?, num_status = 'active', num_until = ? WHERE id = ?`, v, FOREVER, a.id);
+      else if (v) await run(env, 'UPDATE accounts SET own_number = ? WHERE id = ?', v, a.id);
       else await env.DB.batch([stmt(env, 'UPDATE accounts SET own_number = NULL, num_status = NULL, num_until = NULL, num_fails = 0, num_retry = 0 WHERE id = ?', a.id),
         stmt(env, `UPDATE form_runs SET status = 'stopped' WHERE account_id = ? AND status = 'open'`, a.id)]);
     }

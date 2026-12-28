@@ -361,6 +361,14 @@ const drafted = (await api('/forms/draft', { description: 'באס ענדערונ
 assert.equal(drafted.keyword, 'BUSCHANGE'); assert.equal(drafted.questions[1].type, 'short'); delete t.env.AI;
 const hid = (await api('/forms/save', { name: 'עברית', questions: ['מה שמך?'] }, token)).id;
 assert.equal((await api('/forms', null, token)).forms.find((f) => f.id === hid).lang, 'he');
+const hs = (await api('/admin/house', {}, A)).token;
+let mine = await api('/me', null, hs);
+assert.equal(mine.account.purchased, 1000000); assert.equal(mine.account.verified, true);
+world.texts.length = 0; const charged = world.charges.length;
+await api('/broadcasts/create', one1, hs); await t.drain();
+assert.equal(world.texts.length, 1); assert.equal(world.charges.length, charged);
+assert.ok((await api('/me', null, hs)).account.purchased < 1000000);
+await api('/admin/house', {}, 'wrong', 401);
 await api('/forms/save', { name: 'Typed', keyword: 'typed', questions: [{ q: 'Email?', type: 'email' }, { q: 'Extra?', type: 'short' }] }, token);
 got = await toOwn('8455550400', 'typed'); assert.match(got[0].message, /Email\?/);
 got = await toOwn('8455550400', 'nope'); assert.match(got[0].message, /not an email/);

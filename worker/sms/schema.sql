@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   terms_version TEXT, terms_at INTEGER, terms_ip TEXT, created INTEGER NOT NULL,
   tz TEXT, topup_credits INTEGER NOT NULL DEFAULT 0, sms_topup INTEGER NOT NULL DEFAULT 1,
   own_number TEXT, num_status TEXT, num_until INTEGER, num_fails INTEGER NOT NULL DEFAULT 0, num_retry INTEGER NOT NULL DEFAULT 0, num_agreed INTEGER,
-  test_status TEXT, test_until INTEGER, test_plan_id TEXT, test_plan_name TEXT, test_price INTEGER, test_fails INTEGER NOT NULL DEFAULT 0, test_retry INTEGER NOT NULL DEFAULT 0, test_students INTEGER NOT NULL DEFAULT 0, test_tests INTEGER NOT NULL DEFAULT 0);
+  test_status TEXT, test_until INTEGER, test_plan_id TEXT, test_plan_name TEXT, test_price INTEGER, test_fails INTEGER NOT NULL DEFAULT 0, test_retry INTEGER NOT NULL DEFAULT 0, test_students INTEGER NOT NULL DEFAULT 0, test_tests INTEGER NOT NULL DEFAULT 0, house INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, account_id TEXT NOT NULL, kind TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS attempts (k TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS attempts_k ON attempts (k, at);
