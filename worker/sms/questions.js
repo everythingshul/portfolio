@@ -5,13 +5,13 @@ export const TYPES = ['short', 'paragraph', 'name', 'email', 'phone', 'digits', 
 const num = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
 
 // Questions saved before there were types are plain strings.
-export const parseQuestions = (json) => JSON.parse(json).map((q) => (typeof q === 'string' ? { q, type: 'short', required: true } : q));
+export const parseQuestions = (json) => JSON.parse(json).map((q) => (typeof q === 'string' ? { q, type: 'short' } : q));
 
 export function cleanQuestions(list) {
   const out = (Array.isArray(list) ? list : []).map((x) => {
     const q = typeof x === 'string' ? { q: x } : x || {};
     const type = TYPES.includes(q.type) ? q.type : 'short';
-    const r = { q: oneLine(q.q, 200), type, required: q.required !== false };
+    const r = { q: oneLine(q.q, 200), type };
     if (!r.q) return null;
     if (type === 'choice' || type === 'checkboxes') {
       r.options = (Array.isArray(q.options) ? q.options : []).map((o) => oneLine(o, 60)).filter(Boolean);
@@ -47,7 +47,7 @@ export function askText(form, list, i) {
   const lines = [`${i === 0 && form.intro ? form.intro + ' ' : ''}${i + 1}/${list.length}) ${q.q}`];
   if (q.options) lines.push(...q.options.map((o, n) => `${n + 1}) ${o}`), ...(q.other ? ['Or type your own.'] : []));
   if (q.type === 'scale') lines.push(`Reply ${q.min} to ${q.max}${q.low || q.high ? ` (${q.min}${q.low ? ' = ' + q.low : ''}, ${q.max}${q.high ? ' = ' + q.high : ''})` : ''}.`);
-  const tail = [HINT[q.type], q.required ? '' : 'Or SKIP.', i === 0 ? 'Reply EXIT to leave.' : ''].filter(Boolean).join(' ');
+  const tail = [HINT[q.type], i === 0 ? 'Reply EXIT to leave.' : ''].filter(Boolean).join(' ');
   if (tail) lines.push(tail);
   return lines.join('\n');
 }

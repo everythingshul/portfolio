@@ -343,16 +343,16 @@ is('time', [['8:30pm', '8:30 PM'], ['20:15', '20:15']], ['25:00', '8']);
 is('url', [['example.com/a', 'example.com/a']], ['not a link']);
 is('short', [['one two', 'one two']], ['one'], { words: 2 });
 assert.equal(one_({ q: 'q', type: 'photo' }, '', 'https://x/y.jpg'), 'https://x/y.jpg');
-assert.match(askText({}, cleanQuestions([{ q: 'Pick', type: 'choice', options: ['A', 'B'], required: false }]), 0), /1\) A\n2\) B\nReply with the number\. Or SKIP\./);
+assert.match(askText({}, cleanQuestions([{ q: 'Pick', type: 'choice', options: ['A', 'B'] }]), 0), /1\) A\n2\) B\nReply with the number\. Reply EXIT/);
 
-// a wrong answer is asked again; an optional one can be skipped
+// a wrong answer is asked again
 db.prepare('UPDATE accounts SET own_number = ?, num_status = ?, num_until = ?, num_agreed = 1, purchased_credits = 200, stripe_customer = ? WHERE id = ?').run('8455550777', 'active', Date.now() + 9e8, 'cus_1', aid);
 db.prepare('DELETE FROM inbound').run(); db.prepare('DELETE FROM attempts').run(); db.prepare('DELETE FROM optouts').run();
-await api('/forms/save', { name: 'Typed', keyword: 'typed', questions: [{ q: 'Email?', type: 'email' }, { q: 'Extra?', type: 'short', required: false }] }, token);
+await api('/forms/save', { name: 'Typed', keyword: 'typed', questions: [{ q: 'Email?', type: 'email' }, { q: 'Extra?', type: 'short' }] }, token);
 got = await toOwn('8455550400', 'typed'); assert.match(got[0].message, /Email\?/);
 got = await toOwn('8455550400', 'nope'); assert.match(got[0].message, /not an email/);
-got = await toOwn('8455550400', 'a@b.com'); assert.match(got[0].message, /Extra\?[\s\S]*SKIP/);
-got = await toOwn('8455550400', 'skip'); assert.match(got[0].message, /Thank you/);
+got = await toOwn('8455550400', 'a@b.com'); assert.match(got[0].message, /Extra\?/);
+got = await toOwn('8455550400', 'skip this'); assert.match(got[0].message, /Thank you/);
 
 // a declined number charge: once more five minutes later, then the number stops with one email
 const acctRow = () => db.prepare('SELECT * FROM accounts WHERE id = ?').get(aid);

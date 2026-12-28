@@ -206,7 +206,7 @@
   const QTYPES = [['short', 'Short answer'], ['paragraph', 'Paragraph'], ['name', 'Full name (first and last)'], ['email', 'Email address'], ['phone', 'Phone number'], ['digits', 'Digits only'], ['number', 'Number'],
     ['choice', 'Multiple choice (pick one)'], ['checkboxes', 'Checkboxes (pick several)'], ['yesno', 'Yes or no'], ['scale', 'Linear scale or rating'], ['date', 'Date'], ['time', 'Time'], ['url', 'Web address'], ['photo', 'Picture upload']];
   function formEditor(f) {
-    const list = f ? f.questions.map((q) => ({ ...q })) : [{ q: '', type: 'short', required: true }];
+    const list = f ? f.questions.map((q) => ({ ...q })) : [{ q: '', type: 'short' }];
     const input = (i, k, label, value, extra = '') => `<label>${label}<input data-q="${i}" data-k="${k}" value="${esc(value ?? '')}" ${extra} /></label>`;
     const tick = (i, k, label, on_) => `<label class="check"><input type="checkbox" data-q="${i}" data-k="${k}"${on_ ? ' checked' : ''} /><span>${label}</span></label>`;
     const limits = (i, q, what) => `<div class="two">${input(i, 'min', `Smallest ${what}`, q.min, 'type="number"')}${input(i, 'max', `Largest ${what}`, q.max, 'type="number"')}</div>`;
@@ -220,7 +220,6 @@
       <label>Answer type<select data-q="${i}" data-k="type">${QTYPES.map(([v, l]) => `<option value="${v}"${q.type === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       ${extras(q, i)}
       ${input(i, 'error', 'Reply if the answer is not accepted (optional)', q.error, 'maxlength="120" dir="auto"')}
-      ${tick(i, 'required', 'Required', q.required !== false)}
       <div class="actions">${i > 0 ? `<button type="button" class="btn-ghost sm" data-up="${i}">Move up</button>` : ''}${list.length > 1 ? `<button type="button" class="btn-ghost sm danger" data-rmq="${i}">Remove</button>` : ''}</div></fieldset>`;
     const done = dialog({ title: f ? 'Edit form' : 'New form', ok: f ? 'Save' : 'Create form',
       submit: (v) => call('/forms/save', { id: f?.id, name: v.name, keyword: v.keyword, intro: v.intro, done_msg: v.done_msg, questions: list.map((q) => ({ ...q, options: (q.options || []).filter((o) => o.trim()) })) }),
@@ -237,13 +236,13 @@
       if (!q) return;
       q[k] = el.type === 'checkbox' ? el.checked : k === 'options' ? el.value.split('\n') : k === 'min' || k === 'max' ? (el.value === '' ? null : Number(el.value)) : el.value;
       // A different type starts with its own settings.
-      if (k === 'type') { list[el.dataset.q] = { q: q.q, type: q.type, required: q.required, error: q.error }; draw(); }
+      if (k === 'type') { list[el.dataset.q] = { q: q.q, type: q.type, error: q.error }; draw(); }
     });
     box.addEventListener('click', (e) => {
       const up = e.target.closest('[data-up]'), rm = e.target.closest('[data-rmq]');
       if (up) { const i = Number(up.dataset.up); [list[i - 1], list[i]] = [list[i], list[i - 1]]; }
       else if (rm) list.splice(Number(rm.dataset.rmq), 1);
-      else if (e.target.closest('#addq')) list.push({ q: '', type: 'short', required: true });
+      else if (e.target.closest('#addq')) list.push({ q: '', type: 'short' });
       else return;
       draw();
     });

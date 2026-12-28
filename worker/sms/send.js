@@ -103,7 +103,7 @@ export async function tick(env) {
 
 /* ---------------- incoming texts ---------------- */
 const STOP = ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT'];
-export const RESERVED = [...STOP, 'START', 'UNSTOP', 'YES', 'NO', 'HELP', 'INFO', 'JOIN', 'TOPUP', 'PAY', 'SEND', 'EXIT', 'SKIP'];
+export const RESERVED = [...STOP, 'START', 'UNSTOP', 'YES', 'NO', 'HELP', 'INFO', 'JOIN', 'TOPUP', 'PAY', 'SEND', 'EXIT'];
 
 const reply = (env, phone, text) => run(env, 'INSERT INTO messages (phone, body) VALUES (?, ?)', phone, text);
 

@@ -47,12 +47,11 @@ export async function handleForm(env, a, { from, body, media, words }) {
   const answers = JSON.parse(r.answers), list = parseQuestions(f.questions), q = list[r.step];
   let status = 'open', step = r.step, tries = r.tries, text, took = false;
   if (word === 'EXIT') { status = 'stopped'; text = 'Okay, the form is closed.'; }
-  else if (word === 'SKIP' && !q.required) { answers.push(''); took = true; }
   else {
     const got = checkAnswer(q, body, media);
     if (!got.error) { answers.push(got.value); took = true; }
     else if (++tries >= 5) { status = 'stopped'; text = 'The form is closed. You can start it again.'; }
-    else text = `${got.error}${q.required ? '' : ' Or reply SKIP.'} (EXIT to leave)`;
+    else text = `${got.error} (EXIT to leave)`;
   }
   if (took) {
     step++; tries = 0;
