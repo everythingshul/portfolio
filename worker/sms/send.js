@@ -1,5 +1,6 @@
 // The send queue (run by the Durable Object in index.js) and the incoming-text webhook.
-import { id, all, first, run, stmt, settings, phone10, fullText, creditsFor, clean, oneLine, fail, email, safeEqual, hex } from './lib.js';
+import { id, all, first, run, stmt, settings, phone10, fullText, creditsFor, clean, oneLine, fail, email, safeEqual, hex, activeNumber } from './lib.js';
+import { handleForm, openRun } from './forms.js';
 import { reserve, refund } from './billing.js';
 import { handleSender, sentText } from './bytext.js';
 import { nextTime } from './repeat.js';
@@ -31,12 +32,19 @@ async function start(env, b) {
     if (!s.sms_number || !env.SMS_API_KEY) throw fail('Sending is not switched on yet. You were not charged.');
     const n = (await first(env, `SELECT COUNT(*) c FROM (${audienceSql})`, a.id, b.targets)).c;
     if (!n) throw fail('Nobody to send to.');
+    const sender = activeNumber(a) || null;
+    if (b.form_id && !sender) throw fail('Forms need your own number. You were not charged.');
     const text = fullText(a.org, b.body), each = creditsFor(s, text, b.image_url);
     const from = await reserve(env, a.id, n * each + b.fee, `Sent to ${n} ${n === 1 ? 'person' : 'people'}, ${each} each${b.fee ? `, plus ${b.fee} for texting it in` : ''}: “${b.body.length > 40 ? b.body.slice(0, 40) + '…' : b.body}”`);
     await env.DB.batch([
       stmt(env, `UPDATE broadcasts SET status = 'sending', recipients = ?, credits_each = ?, from_monthly = ?, from_topup = ?, from_purchased = ?, period_end = ? WHERE id = ?`, n, each, from.monthly, from.topup, from.purchased, from.period_end, b.id),
-      ...(b.reply_to ? [stmt(env, 'INSERT INTO messages (phone, body) VALUES (?, ?)', b.reply_to, sentText(b.group_name, n * each + b.fee))] : []),
-      stmt(env, `INSERT INTO messages (broadcast_id, account_id, phone, body, image_url) SELECT ?3, ?1, phone, ?4, ?5 FROM (${audienceSql}) LIMIT ?6`, a.id, b.targets, b.id, text, b.image_url, n),
+      ...(b.reply_to ? [stmt(env, 'INSERT INTO messages (phone, body, sender) VALUES (?, ?, ?)', b.reply_to, sentText(b.group_name, n * each + b.fee), sender)] : []),
+      // A form being sent: everyone on it is now at its first question.
+      ...(b.form_id ? [
+        stmt(env, `UPDATE form_runs SET status = 'stopped' WHERE account_id = ?1 AND status = 'open' AND phone IN (SELECT phone FROM (${audienceSql}))`, a.id, b.targets),
+        stmt(env, `INSERT INTO form_runs (id, form_id, account_id, phone, step, answers, status, started, at) SELECT lower(hex(randomblob(12))), ?3, ?1, phone, 0, '[]', 'open', ?4, ?4 FROM (${audienceSql}) LIMIT ?5`, a.id, b.targets, b.form_id, Date.now(), n),
+      ] : []),
+      stmt(env, `INSERT INTO messages (broadcast_id, account_id, phone, body, image_url, sender) SELECT ?3, ?1, phone, ?4, ?5, ?7 FROM (${audienceSql}) LIMIT ?6`, a.id, b.targets, b.id, text, b.image_url, n, sender),
     ]);
   } catch (e) {
     await run(env, `UPDATE broadcasts SET status = 'failed', error = ? WHERE id = ?`, e.message, b.id);
@@ -52,7 +60,7 @@ export async function deliver(env, m, number) {
     const res = await fetch(`${env.SMS_API_BASE}/v1/messages/send`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.SMS_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ to: m.phone, message: m.body, ...(m.image_url ? { imageUrl: m.image_url } : {}), dedicatedNumber: '1' + number }),
+      body: JSON.stringify({ to: m.phone, message: m.body, ...(m.image_url ? { imageUrl: m.image_url } : {}), dedicatedNumber: '1' + (m.sender || number) }),
     });
     const d = await res.json().catch(() => ({}));
     if (res.status === 429) return { ok: false, retry: true, error: 'Rate limited' };
@@ -70,7 +78,7 @@ export async function tick(env) {
   for (const b of await all(env, `SELECT * FROM broadcasts WHERE status = 'scheduled' AND send_at <= ? ORDER BY send_at LIMIT 1`, now)) await start(env, b);
   await run(env, `UPDATE broadcasts SET status = 'failed', error = 'Interrupted. Contact us.' WHERE status = 'preparing' AND send_at < ?`, now - 6e5);
   await run(env, `UPDATE messages SET status = 'failed', error = 'Interrupted' WHERE status = 'sending' AND claimed < ?`, now - 6e5);
-  const batch = await all(env, `UPDATE messages SET status = 'sending', claimed = ?, tries = tries + 1 WHERE id IN (SELECT id FROM messages WHERE status = 'queued' ORDER BY (broadcast_id IS NOT NULL), id LIMIT ?) RETURNING id, phone, body, image_url, tries`, now, PER_RUN);
+  const batch = await all(env, `UPDATE messages SET status = 'sending', claimed = ?, tries = tries + 1 WHERE id IN (SELECT id FROM messages WHERE status = 'queued' ORDER BY (broadcast_id IS NOT NULL), id LIMIT ?) RETURNING id, phone, body, image_url, tries, sender`, now, PER_RUN);
   const number = batch.length ? (await settings(env)).sms_number : '';
   const out = [];
   for (let i = 0; i < batch.length; i += 5) out.push(...await Promise.all(batch.slice(i, i + 5).map(async (m) => ({ m, r: await deliver(env, m, number) }))));
@@ -95,7 +103,7 @@ export async function tick(env) {
 
 /* ---------------- incoming texts ---------------- */
 const STOP = ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT'];
-export const RESERVED = [...STOP, 'START', 'UNSTOP', 'YES', 'NO', 'HELP', 'INFO', 'JOIN', 'TOPUP', 'PAY', 'SEND'];
+export const RESERVED = [...STOP, 'START', 'UNSTOP', 'YES', 'NO', 'HELP', 'INFO', 'JOIN', 'TOPUP', 'PAY', 'SEND', 'EXIT'];
 
 const reply = (env, phone, text) => run(env, 'INSERT INTO messages (phone, body) VALUES (?, ?)', phone, text);
 
@@ -109,13 +117,19 @@ async function join(env, g, phone) {
   await reply(env, phone, `${g.org}: You joined ${g.name}.${g.welcome ? ' ' + g.welcome : ''} Msg & data rates may apply. Reply STOP to end all, or STOP ${g.keyword} to leave this list. HELP for help.`);
 }
 
-export async function handleText(env, from, body, media = '', voice = false) {
+// `owner` is the account whose own number was texted; null on the shared number.
+export async function handleText(env, from, body, media = '', voice = false, owner = null) {
   const words = body.toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
   const [w, w2] = words;
-  const group = (kw) => first(env, 'SELECT g.*, a.org FROM groups g JOIN accounts a ON a.id = g.account_id WHERE g.keyword = ? AND a.status = ?', kw || '', 'active');
+  // On an account's own number, only its groups, forms and trusted numbers count.
+  const group = async (kw) => { const g = await first(env, 'SELECT g.*, a.org FROM groups g JOIN accounts a ON a.id = g.account_id WHERE g.keyword = ? AND a.status = ?', kw || '', 'active'); return owner && g?.account_id !== owner.id ? null : g; };
+  if (owner) {
+    const handled = await handleForm(env, owner, { from, body, media, words });
+    if (handled !== null) return handled;
+  }
   // A trusted number is writing messages to send, so only a short command counts as one ("Cancel tonight's class" does not).
   const sender = await first(env, 'SELECT a.* FROM trusted t JOIN accounts a ON a.id = t.account_id WHERE t.phone = ?', from);
-  if (sender) {
+  if (sender && (!owner || sender.id === owner.id)) {
     const handled = await handleSender(env, sender, { from, body, media, voice, words });
     if (handled !== null) return handled;
   }
@@ -169,17 +183,22 @@ export async function webhook(env, request) {
   // Every text is kept, whoever sends it. Replies and commands are only for US and Canada numbers; others (short codes, abroad) are just recorded.
   const us = phone10(m.from), from = us || oneLine(m.from, 30), body = clean(m.body, 1600);
   const ours = (await settings(env)).sms_number;
-  // Only texts to our number count (the provider account may have others).
-  if (!from || from === ours || (ours && phone10(m.to) && phone10(m.to) !== ours)) { await hookNote(env, !from ? `Ignored: it had no sender (${shape})` : 'Ignored: it was not sent to your texting number'); return { ok: true }; }
+  // Only texts to our number, or to a customer's own number, count (the provider account may have others).
+  const to = phone10(m.to);
+  const owner = to && to !== ours ? await first(env, `SELECT * FROM accounts WHERE own_number = ? AND num_status IN ('active','canceling','past_due') AND status = 'active'`, to) : null;
+  if (!from || from === ours || (ours && to && to !== ours && !owner)) { await hookNote(env, !from ? `Ignored: it had no sender (${shape})` : 'Ignored: it was not sent to your texting number'); return { ok: true }; }
   await hookNote(env, 'Received');
   const sid = oneLine(m.messageSid, 100) || id();
   const ins = await run(env, 'INSERT OR IGNORE INTO inbound (sid, from_phone, to_phone, body, media_url, at) VALUES (?,?,?,?,?,?)', sid, from, oneLine(m.to, 20), body, oneLine(Array.isArray(m.mediaUrl) ? m.mediaUrl.join(' ') : m.mediaUrl, 1000), Date.now());
   if (!ins.meta.changes) return { ok: true, repeat: true };
   // Never let one phone run up automatic replies.
   const recent = (await first(env, 'SELECT COUNT(*) c FROM inbound WHERE from_phone = ? AND at > ?', from, Date.now() - 36e5)).c;
-  const most = (await first(env, 'SELECT 1 x FROM trusted WHERE phone = ?', from)) ? 60 : 10;
+  const most = (await first(env, 'SELECT 1 x FROM trusted WHERE phone = ?', from)) || (owner && await openRun(env, owner.id, from)) ? 60 : 10;
   const media = (Array.isArray(m.mediaUrl) ? m.mediaUrl : [m.mediaUrl]).find((u) => /^https:\/\//.test(u || '')) || '';
-  const action = !us || recent > most && !STOP.includes(body.trim().toUpperCase()) ? '' : await handleText(env, from, body, oneLine(media, 1000), !!m.isVoiceNote);
+  const before = (await first(env, 'SELECT COALESCE(MAX(id), 0) n FROM messages')).n;
+  const action = !us || recent > most && !STOP.includes(body.trim().toUpperCase()) ? '' : await handleText(env, from, body, oneLine(media, 1000), !!m.isVoiceNote, owner);
+  // Replies go out from the number that was texted.
+  if (owner) await run(env, 'UPDATE messages SET sender = ? WHERE id > ? AND phone = ? AND broadcast_id IS NULL AND sender IS NULL', owner.own_number, before, from);
   if (action) await run(env, 'UPDATE inbound SET action = ? WHERE sid = ?', action, sid);
   return { ok: true };
 }

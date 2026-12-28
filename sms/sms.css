@@ -250,3 +250,6 @@ dialog.cal { width: min(560px, calc(100vw - 20px)); max-width: none; padding: 0;
   .cal .time, .cal .actions { margin-top: 8px; }
   .cal footer { padding-top: 7px; padding-bottom: 7px; }
 }
+
+.upgrade { border-color: var(--cyan); }
+.btn:disabled { opacity: 0.5; cursor: default; }

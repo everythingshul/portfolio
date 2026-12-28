@@ -38,6 +38,7 @@
     send: '<path d="M22 2 11 13M22 2l-7 20-4-9-9-4Z"/>',
     groups: '<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M18 14a7 7 0 0 1 4 7"/>',
     contacts: '<path d="M6 3h13v18H6zM3 7h3M3 12h3M3 17h3"/><circle cx="12.5" cy="10" r="2.5"/><path d="M9 17a3.5 3.5 0 0 1 7 0"/>',
+    forms: '<path d="M8 4h11a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8 9h8M8 13h8M8 17h5"/>',
     history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/>',
     billing: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>',
     account: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
@@ -105,7 +106,7 @@
   }
 
   /* ---------- signed in ---------- */
-  const TABS = [['send', 'Send'], ['groups', 'Groups'], ['contacts', 'Contacts'], ['history', 'History'], ['billing', 'Billing'], ['account', 'Account']];
+  const TABS = [['send', 'Send'], ['groups', 'Groups'], ['contacts', 'Contacts'], ['forms', 'Forms'], ['history', 'History'], ['billing', 'Billing'], ['account', 'Account']];
   const credits = () => me.account.monthly + (me.account.sub_status === 'past_due' ? 0 : me.account.topup) + me.account.purchased;
 
   /* ---------- time zone: Eastern unless the account says otherwise ---------- */
@@ -121,6 +122,12 @@
     return wall - offset(wall - offset(wall));
   }
   const today = () => { const p = clockIn(Date.now()); return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`; };
+  const price = () => money(me.number_cents);
+  async function askNumber() {
+    const sent = await dialog({ title: 'Request your own number', ok: 'Send request', submit: (v) => call('/number/request', { agree: !!v.agree }),
+      body: `<p>${price()} a month. We get your name, organization, email and phone, and reply to ${esc(me.account.email)}.</p><label class="check"><input type="checkbox" name="agree" required /><span>When my number is set up, charge ${price()} to my card on file, and again every month until I cancel. Non-refundable.</span></label>` });
+    if (sent) { toast('Request sent. We will email you.'); await loadMe(); route(); }
+  }
   async function loadMe() { me = await call('/me'); window.ES.zone = me.account.tz; }
   async function wish() {
     const sent = await dialog({ title: 'Want a new feature?', ok: 'Send', submit: (v) => call('/feature', v),
@@ -479,12 +486,12 @@
       const used = (b) => (b.status === 'canceled' || (b.status === 'failed' && !b.sent) ? 0 : (b.recipients - (b.failed || 0)) * b.credits_each + (b.fee || 0));
       frame('history', `${title('History', 'Every message, who it went to and what it used.')}
         ${broadcasts.length ? broadcasts.map((b) => `<article class="panel msg"><header><span class="status ${b.status}">${label[b.status] || esc(b.status)}</span><time>${date(b.send_at)}</time></header>
-          <p class="text" dir="auto">${esc(b.body)}</p>${b.image_url ? '<p class="fine">With a picture</p>' : ''}${b.reply_to ? `<p class="fine">Sent by text from ${fmt(b.reply_to)}${b.fee && used(b) ? `. Includes ${plural(b.fee, 'credit')} for the texts back and forth.` : ''}</p>` : ''}<p class="fine" dir="auto">To ${esc(to(b))}</p>
+          ${b.form_id ? '<p class="fine">A form (its first question)</p>' : ''}<p class="text" dir="auto">${esc(b.body)}</p>${b.image_url ? '<p class="fine">With a picture</p>' : ''}${b.reply_to ? `<p class="fine">Sent by text from ${fmt(b.reply_to)}${b.fee && used(b) ? `. Includes ${plural(b.fee, 'credit')} for the texts back and forth.` : ''}</p>` : ''}<p class="fine" dir="auto">To ${esc(to(b))}</p>
           <dl><div><dt>${b.status === 'scheduled' ? 'People' : 'Sent'}</dt><dd>${b.status === 'scheduled' ? num(b.recipients) : `${num(b.sent)} of ${num(b.recipients)}`}</dd></div><div><dt>Credits each</dt><dd>${num(b.credits_each)}</dd></div><div><dt>${b.status === 'scheduled' ? 'Will use' : 'Credits used'}</dt><dd>${num(used(b))}</dd></div></dl>
           ${b.failed ? `<p class="fine">${plural(b.failed, 'text')} failed; those credits were returned.</p>` : ''}${b.error ? `<p class="fine warn">${esc(b.error)}</p>` : ''}
           ${b.status === 'scheduled' && b.repeat_rule ? `<p class="fine">Repeats: ${esc(ruleText(JSON.parse(b.repeat_rule)))}</p>` : ''}
           ${b.status === 'scheduled' ? `<div class="actions"><button class="btn-line sm" data-cancel="${b.id}"${b.repeat_rule ? ' data-series' : ''}>${b.repeat_rule ? 'Stop repeating' : 'Cancel this message'}</button></div>`
-            : ['sent', 'failed', 'canceled'].includes(b.status) ? `<div class="actions"><button class="btn-line sm" data-again="${b.id}">Send again</button></div>` : ''}</article>`).join('')
+            : !b.form_id && ['sent', 'failed', 'canceled'].includes(b.status) ? `<div class="actions"><button class="btn-line sm" data-again="${b.id}">Send again</button></div>` : ''}</article>`).join('')
           : empty('Nothing sent yet', 'Your messages will show here.', '<a class="btn" href="#send">Send your first message</a>')}`);
       on('[data-again]', 'click', async (el) => { reuse(broadcasts.find((b) => b.id === el.dataset.again), groups); location.hash = 'send'; });
       on('[data-cancel]', 'click', async (el) => {
@@ -563,6 +570,75 @@
       });
     },
 
+    async forms(params) {
+      const n = seq, open = params.get('id');
+      if (open) {
+        const d = await call(`/forms/results?id=${encodeURIComponent(open)}`);
+        if (n !== seq) return;
+        const label = { open: 'Still answering', done: 'Finished', stopped: 'Not finished' };
+        const head = ['When', 'Who', ...d.form.questions.map(esc), 'Status'];
+        frame('forms', `${title(esc(d.form.name), `${plural(d.runs.length, 'person', 'people')}`, `<a class="btn-line" href="#forms">Back</a>${d.runs.length ? '<button class="btn" id="csv">Download</button>' : ''}`)}
+          <div class="panel flush">${table(head, d.runs.map((r) => `<tr><td class="nowrap">${date(r.started)}</td><td dir="auto">${esc(r.name || '')}<br><span class="nowrap">${fmt(r.phone)}</span></td>${d.form.questions.map((q, i) => `<td dir="auto">${esc(r.answers[i] ?? '')}</td>`).join('')}<td>${label[r.status]}</td></tr>`), 'Nobody has answered yet.')}</div>`);
+        if ($('#csv')) on('#csv', 'click', async () => {
+          // A leading = + - @ would run as a formula in a spreadsheet.
+          const cell = (v) => `"${String(v ?? '').replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`;
+          const rows = [['When', 'Name', 'Phone', ...d.form.questions, 'Status'], ...d.runs.map((r) => [date(r.started), r.name, fmt(r.phone), ...d.form.questions.map((q, i) => r.answers[i]), label[r.status]])];
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
+          a.download = `${d.form.name}.csv`; a.click(); URL.revokeObjectURL(a.href);
+        });
+        return;
+      }
+      const [{ forms }, { groups }] = await Promise.all([call('/forms'), call('/groups')]);
+      if (n !== seq) return;
+      const own = me.account.own_number;
+      const upgrade = own ? '' : `<section class="panel upgrade"><h2>Forms need your own number</h2><p>Forms do not work on our shared number. Upgrade to a number of your own for <b>${price()} a month</b>. You can write your forms now and send them once the number is set up.</p>
+        ${me.account.num_agreed ? '<p class="fine">We have your request and will set it up. We will be in touch by email.</p>' : '<div class="row"><button class="btn" id="getnumber">Get your own number</button></div>'}</section>`;
+      frame('forms', `${title('Forms', 'Ask questions by text, one at a time, and collect the answers.', `<button class="btn" id="new">${icon('plus')}New form</button>`)}
+        ${upgrade}
+        <p class="fine">Every text in a form uses credits: each question you send and each answer that comes back.</p>
+        ${forms.length ? `<div class="cards">${forms.map((f) => `<article class="panel card"><h2 dir="auto">${esc(f.name)}</h2><p class="count"><b>${num(f.answered)}</b> answered · ${plural(JSON.parse(f.questions).length, 'question')}</p>
+          <p class="join${f.keyword && own ? '' : ' none'}">${f.keyword ? (own ? `Text <b>${esc(f.keyword)}</b> to ${fmt(own)}` : `Keyword <b>${esc(f.keyword)}</b> works once you have your own number`) : 'No keyword'}</p>
+          <div class="actions"><button class="btn sm" data-sendform="${f.id}"${own ? '' : ' disabled'}>Send</button><a class="btn-line sm" href="#forms?id=${f.id}">Answers</a><button class="btn-line sm" data-edit="${f.id}">Edit</button><button class="btn-ghost sm danger" data-del="${f.id}">Delete</button></div></article>`).join('')}</div>`
+          : empty('No forms yet', 'For example: RSVPs, kiddush sponsorship requests or a registration.')}`);
+      const edit = async (f) => {
+        const saved = await dialog({ title: f ? 'Edit form' : 'New form', ok: f ? 'Save' : 'Create form',
+          submit: (v) => call('/forms/save', { ...v, id: f?.id, questions: v.questions.split('\n') }),
+          body: field('name', 'Form name (only you see it)', 'text', `required maxlength="60" dir="auto" value="${esc(f?.name || '')}"`) +
+            field('keyword', 'Keyword people text to start it (optional)', 'text', `maxlength="20" value="${esc(f?.keyword || '')}" style="text-transform:uppercase"`) +
+            field('intro', 'Opening words (optional)', 'text', `maxlength="160" dir="auto" value="${esc(f?.intro || '')}"`) +
+            `<label for="f-q">Questions, one per line (up to 10)</label><textarea id="f-q" name="questions" rows="5" dir="auto" required>${esc(f ? JSON.parse(f.questions).join('\n') : '')}</textarea>` +
+            field('done_msg', 'Thank-you message (optional)', 'text', `maxlength="160" dir="auto" value="${esc(f?.done_msg || '')}"`) });
+        if (saved) { toast('Saved.'); route(); }
+      };
+      on('#new', 'click', () => edit());
+      on('#getnumber', 'click', askNumber);
+      on('[data-edit]', 'click', (b) => edit(forms.find((f) => f.id === b.dataset.edit)));
+      on('[data-del]', 'click', async (b) => { if (!await confirmBox('Delete this form?', 'Its answers are deleted too.', 'Delete', true)) return; await call('/forms/delete', { id: b.dataset.del }); toast('Deleted.'); route(); });
+      on('[data-sendform]', 'click', async (b) => {
+        const f = forms.find((x) => x.id === b.dataset.sendform);
+        let picked;
+        const sent = await dialog({ title: `Send “${esc(f.name)}”`, ok: 'Next',
+          body: `${groups.length ? `<div class="picks">${groups.map((g) => `<label class="pickrow"><input type="checkbox" name="g_${g.id}" /><span dir="auto">${esc(g.name)}</span><small>${plural(g.members, 'person', 'people')}</small></label>`).join('')}</div>` : ''}
+            <label for="f-nums">Single numbers (optional, one per line)</label><textarea id="f-nums" name="numbers" rows="3"></textarea>
+            <label class="check"><input type="checkbox" name="consent" /><span>The numbers I typed agreed to get text messages from me.</span></label>
+            <p class="fine">Each person gets the first question now. Every question and every answer uses credits.</p>`,
+          submit: async (v) => {
+            const to = { groups: groups.filter((g) => v[`g_${g.id}`]).map((g) => g.id), numbers: v.numbers.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean) };
+            const bad = to.numbers.filter((x) => !phone10(x));
+            if (bad.length) throw new Error(`Not a US or Canada number: ${bad[0]}`);
+            const q = JSON.parse(f.questions), first = `${f.intro ? f.intro + ' ' : ''}1/${q.length}) ${q[0]} Reply EXIT to leave.`;
+            const c = await call('/compose', { ...to, body: first });
+            if (!c.recipients) throw new Error('Choose a group with people in it, or add a number.');
+            if (to.numbers.length && !v.consent) throw new Error('Please tick that the numbers you typed agreed to get your texts.');
+            picked = { ...to, consent: !!v.consent, people: c.recipients, total: c.total };
+          } });
+        if (!sent || !await confirmBox('Send this form?', `<b>${plural(picked.people, 'person', 'people')}</b> get the first question now, using <b>${plural(picked.total, 'credit')}</b>. Each answer and next question uses more.`, 'Send now')) return;
+        await call('/forms/send', { groups: picked.groups, numbers: picked.numbers, consent: picked.consent, form_id: f.id });
+        toast('On its way.'); await loadMe(); header();
+      });
+    },
+
     async account() {
       const a = me.account;
       frame('account', `${title('Account', esc(a.email))}<section class="panel narrow"><form id="pf">${field('name', 'Your name', 'text', `required value="${esc(a.name)}"`)}${field('org', 'Organization name (shown on every text)', 'text', `required maxlength="40" dir="auto" value="${esc(a.org)}"`)}<div class="row"><button class="btn" type="submit">Save</button></div></form></section>
@@ -573,14 +649,13 @@
           ${me.trusted.map((t) => `<div class="cardrow"><div><b>${fmt(t.phone)}</b><small>${esc(t.name || '')}</small></div><button class="btn-ghost sm danger" data-untrust="${t.phone}">Remove</button></div>`).join('')}
           ${me.trusted.length < 3 ? `<form id="trust">${field('tphone', 'Mobile number', 'tel', 'required')}${field('tname', 'Whose it is (optional)', 'text', 'maxlength="40" dir="auto"')}<div class="row"><button class="btn-line" type="submit">${icon('plus')}Add trusted number</button></div></form>` : ''}
           <label class="check"><input type="checkbox" id="smstopup"${a.sms_topup ? ' checked' : ''} /><span>Let my trusted numbers top up by texting TOPUP. It charges the card on file, after they reply with the amount and the card's last four digits.</span></label></section>
-        <section class="panel narrow" id="own-number"><h2>Your own number</h2><p>Send from a number that is only yours, for <b>$4.99 a month</b>. Send us a request and we will get back to you by email. Nothing is charged now.</p>
-          <div class="row"><button class="btn" id="getnumber">Request your own number</button></div></section>
+        <section class="panel narrow" id="own-number"><h2>Your own number</h2>${a.own_number
+          ? `<p><b>${fmt(a.own_number)}</b> is yours, ${price()} a month. ${a.num_status === 'canceling' ? `It ends ${date(a.num_until)}.` : a.num_status === 'past_due' ? '<b>We could not charge your card.</b> <a href="#billing">Update it</a>.' : `Renews ${date(a.num_until)}.`}</p><div class="row">${a.num_status === 'canceling' ? '<button class="btn sm" id="numresume">Keep my number</button>' : '<button class="btn-ghost sm danger" id="numcancel">Cancel my number</button>'}</div>`
+          : `<p>Send from a number that is only yours, for <b>${price()} a month</b>. It also turns on <a href="#forms">forms</a>. ${a.num_agreed ? 'We have your request and will set it up.' : ''}</p><div class="row"><button class="btn" id="getnumber">Request your own number</button></div>`}</section>
         <p><a href="../terms.html">Terms</a> · <a href="../privacy.html">Privacy</a></p>`);
-      on('#getnumber', 'click', async () => {
-        const sent = await dialog({ title: 'Request your own number', ok: 'Send request', submit: () => call('/number/request', {}),
-          body: `<p>$4.99 a month. We get your name, organization, email and phone, and reply to ${esc(a.email)}.</p>` });
-        if (sent) toast('Request sent. We will email you.');
-      });
+      on('#getnumber', 'click', askNumber);
+      on('#numcancel', 'click', async () => { if (!await confirmBox('Cancel your number?', 'It works until the paid month ends. After that your messages go from our shared number and forms stop. There are no refunds.', 'Cancel number', true)) return; await call('/number/cancel', {}); await loadMe(); route(); });
+      on('#numresume', 'click', async () => { await call('/number/resume', {}); await loadMe(); route(); });
       const again = async (msg) => { toast(msg); await loadMe(); await views.account(); };
       on('#zone', 'submit', async (f) => { await call('/timezone', vals(f)); await again('Time zone saved.'); });
       on('#smstopup', 'change', async (el) => { await call('/sms-topup', { on: el.checked }); await loadMe(); toast('Saved.'); });

@@ -1,10 +1,11 @@
 // What a signed-in customer can do. Incoming texts are never returned from here.
-import { fail, id, sha, clean, oneLine, phone10, all, first, run, stmt, settings, limit, email, safeEqual, fullText, measure, creditsFor, credits } from './lib.js';
+import { fail, id, sha, clean, oneLine, phone10, all, first, run, stmt, settings, limit, email, safeEqual, fullText, measure, creditsFor, credits, activeNumber, NUMBER_CENTS } from './lib.js';
+import * as forms from './forms.js';
 import * as bill from './billing.js';
 import { audienceSql, RESERVED } from './send.js';
 import { cleanRule, nextTime } from './repeat.js';
 
-export const TERMS_VERSION = '2026-12-25';
+export const TERMS_VERSION = '2026-12-28';
 const ZONE = 'America/New_York';   // Eastern, unless the account chooses another
 const zoneOk = (tz) => { try { return !!new Intl.DateTimeFormat('en-US', { timeZone: tz }) && /^[A-Za-z_]+(\/[A-Za-z_+\-0-9]+)+$/.test(tz); } catch { return false; } };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -85,6 +86,7 @@ async function saveGroup(env, a, b) {
   if (keyword && !/^[A-Z0-9]{3,20}$/.test(keyword)) throw fail('A shortcode is 3 to 20 letters or numbers, no spaces.');
   if (keyword && RESERVED.includes(keyword)) throw fail('That word is reserved. Choose another shortcode.');
   if (b.id) await ownGroup(env, a, b.id);
+  if (keyword && await first(env, 'SELECT 1 x FROM forms WHERE account_id = ? AND keyword = ?', a.id, keyword)) throw fail('One of your forms uses that word. Choose another.', 409);
   try {
     if (b.id) await run(env, 'UPDATE groups SET name = ?, keyword = ?, welcome = ? WHERE id = ?', name, keyword, welcome, b.id);
     else await run(env, 'INSERT INTO groups (id, account_id, name, keyword, welcome, created) VALUES (?,?,?,?,?,?)', id(), a.id, name, keyword, welcome, Date.now());
@@ -157,6 +159,14 @@ async function createBroadcast(env, a, b) {
   return { id: made[0].id, send_at: made[0].t, count: made.length };
 }
 
+// Sending a form is a message of its first question; History, credits and refunds work as for any message.
+async function sendForm(env, a, b) {
+  const f = await forms.formForSend(env, a, b.form_id);
+  const { id: bid } = await createBroadcast(env, a, { groups: b.groups, numbers: b.numbers, consent: b.consent, body: forms.question(f, 0) });
+  await run(env, 'UPDATE broadcasts SET form_id = ? WHERE id = ?', f.id, bid);
+  return { id: bid };
+}
+
 async function uploadImage(env, a, request) {
   if (!env.SMS_API_KEY) throw fail('Pictures are not available yet.', 503);
   await limit(env, 'img:' + a.id, 30, 36e5);
@@ -177,9 +187,10 @@ export async function portalRoutes(env, request, a, path, url, b) {
     const counts = await first(env, `SELECT (SELECT COUNT(*) FROM contacts WHERE account_id = ?1) contacts, (SELECT COUNT(*) FROM groups WHERE account_id = ?1) groups,
       (SELECT COALESCE(SUM(sent),0) FROM broadcasts WHERE account_id = ?1) sent, (SELECT COUNT(*) FROM broadcasts WHERE account_id = ?1 AND status = 'scheduled') scheduled,
       (SELECT COALESCE(-SUM(delta),0) FROM ledger WHERE account_id = ?1 AND at > ?2 AND (reason LIKE 'Sent%' OR reason LIKE 'Returned%')) used30`, a.id, Date.now() - 30 * 864e5);
-    return { account: { email: a.email, name: a.name, org: a.org, verified: !!a.verified, status: a.status, monthly: a.monthly_credits, purchased: a.purchased_credits, topup: a.topup_credits, tz: a.tz || ZONE, sms_topup: !!a.sms_topup, payg: !!a.payg, reload: a.reload_cents,
+    return { account: { email: a.email, name: a.name, org: a.org, verified: !!a.verified, status: a.status, monthly: a.monthly_credits, purchased: a.purchased_credits, topup: a.topup_credits, tz: a.tz || ZONE, sms_topup: !!a.sms_topup,
+      own_number: activeNumber(a), num_status: a.num_status, num_until: a.num_until, num_agreed: !!a.num_agreed, payg: !!a.payg, reload: a.reload_cents,
       plan_id: a.plan_id, plan: a.plan_name, price: a.sub_price, sub_status: a.sub_status, period_end: a.period_end }, counts,
-      number: s.sms_number, trusted: await all(env, 'SELECT phone, name FROM trusted WHERE account_id = ? ORDER BY created', a.id),
+      number: activeNumber(a) || s.sms_number, number_cents: NUMBER_CENTS, trusted: await all(env, 'SELECT phone, name FROM trusted WHERE account_id = ? ORDER BY created', a.id),
       pricing: { payg_enabled: s.payg_enabled === '1', rate: Number(s.payg_rate_cents), min: Number(s.topup_min_cents), mms: Number(s.mms_credits), gsm: Number(s.gsm_chars), uni: Number(s.uni_chars) } };
   }
   if (path === '/resend') { await limit(env, 'verify:' + a.id, 3, 36e5); await sendVerify(env, a); return { ok: true }; }
@@ -219,7 +230,7 @@ export async function portalRoutes(env, request, a, path, url, b) {
   if (path === '/upload') return uploadImage(env, a, request);
   if (path === '/broadcasts/create') return createBroadcast(env, a, b);
   if (path === '/broadcasts/cancel') { const r = await run(env, `UPDATE broadcasts SET status = 'canceled' WHERE id = ? AND account_id = ? AND status = 'scheduled'`, b.id || '', a.id); if (!r.meta.changes) throw fail('It has already started.'); return { ok: true }; }
-  if (get && path === '/broadcasts') return { broadcasts: await all(env, `SELECT id, body, image_url, targets, send_at, status, recipients, credits_each, fee, reply_to, error, repeat_rule,
+  if (get && path === '/broadcasts') return { broadcasts: await all(env, `SELECT id, body, image_url, targets, send_at, status, recipients, credits_each, fee, reply_to, error, repeat_rule, form_id,
     CASE WHEN status = 'sending' THEN (SELECT COUNT(*) FROM messages m WHERE m.broadcast_id = b.id AND m.status = 'sent') ELSE sent END sent, failed FROM broadcasts b WHERE account_id = ? ORDER BY send_at DESC LIMIT 100`, a.id) };
 
   if (get && path === '/billing') return {
@@ -250,11 +261,20 @@ export async function portalRoutes(env, request, a, path, url, b) {
     if (!ok) throw fail('We could not send it. Please email us instead.', 502);
     return { ok: true };
   }
+  if (get && path === '/forms') return forms.listForms(env, a);
+  if (get && path === '/forms/results') return forms.results(env, a, url.searchParams.get('id'));
+  if (path === '/forms/save') return forms.saveForm(env, a, b, RESERVED);
+  if (path === '/forms/delete') return forms.deleteForm(env, a, b);
+  if (path === '/forms/send') return sendForm(env, a, b);
+  if (path === '/number/cancel') { await run(env, `UPDATE accounts SET num_status = 'canceling' WHERE id = ? AND num_status IS NOT NULL`, a.id); return { ok: true }; }
+  if (path === '/number/resume') { await run(env, `UPDATE accounts SET num_status = 'active' WHERE id = ? AND num_status = 'canceling'`, a.id); return { ok: true }; }
   if (path === '/number/request') {
+    if (!b.agree) throw fail('Please agree to the monthly charge.');
     await limit(env, 'number:' + a.id, 3, 864e5);
-    const ok = await email(env, env.ADMIN_EMAIL, `Own number request: ${a.org}`, [`${a.org} asks for their own number ($4.99 a month). Nothing has been charged.`,
+    const ok = await email(env, env.ADMIN_EMAIL, `Own number request: ${a.org}`, [`${a.org} asks for their own number ($4.99 a month) and agreed to the monthly charge. Nothing has been charged yet. Add the number under Accounts in the texting admin, then press Charge $4.99.`,
       `Name: ${a.name}`, `Organization: ${a.org}`, `Email: ${a.email}${a.verified ? '' : ' (not confirmed yet)'}`, `Phone: ${a.phone || 'none'}`, `Monthly plan: ${a.plan_name || 'none'}`, 'Reply to this email to answer them.'], null, a.email);
     if (!ok) throw fail('We could not send your request. Please email us instead.', 502);
+    await run(env, 'UPDATE accounts SET num_agreed = ? WHERE id = ?', Date.now(), a.id);
     return { ok: true };
   }
   if (path === '/trusted/add') {

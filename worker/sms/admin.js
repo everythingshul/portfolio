@@ -1,5 +1,6 @@
 // Owner-only (Bearer ADMIN_TOKEN): pricing, packages, accounts, and the only view of incoming texts.
 import { fail, id, clean, oneLine, phone10, all, first, run, stmt, settings, DEFAULTS } from './lib.js';
+import { numberCharge } from './billing.js';
 
 const int = (v, min, max, label) => { const n = Math.round(Number(v)); if (!Number.isFinite(n) || n < min || n > max) throw fail(`Check the ${label}.`); return n; };
 
@@ -33,11 +34,28 @@ export async function adminRoutes(env, method, path, url, b) {
     else await run(env, 'INSERT INTO plans (type, name, price_cents, credits, blurb, active, sort, id) VALUES (?,?,?,?,?,?,?,?)', ...p, id());
     return { ok: true };
   }
-  if (path === '/admin/accounts') return { accounts: await all(env, `SELECT a.id, a.email, a.name, a.org, a.phone, a.status, a.verified, a.monthly_credits, a.topup_credits, a.purchased_credits, a.payg, a.plan_name, a.sub_status, a.created,
+  if (path === '/admin/accounts') return { accounts: await all(env, `SELECT a.id, a.email, a.name, a.org, a.phone, a.status, a.verified, a.monthly_credits, a.topup_credits, a.purchased_credits, a.payg, a.plan_name, a.sub_status, a.created, a.own_number, a.num_status, a.num_until, a.num_agreed,
     (SELECT COALESCE(SUM(sent),0) FROM broadcasts b WHERE b.account_id = a.id) sent, (SELECT group_concat(COALESCE(keyword, name), ', ') FROM groups g WHERE g.account_id = a.id) groups FROM accounts a ORDER BY created DESC LIMIT 500`) };
   if (path === '/admin/account') {
-    const a = await first(env, 'SELECT id FROM accounts WHERE id = ?', b.id || '');
+    const a = await first(env, 'SELECT * FROM accounts WHERE id = ?', b.id || '');
     if (!a) throw fail('Not found', 404);
+    // Their own number. It starts working with the first charge, made here by the owner; after that it renews by itself.
+    if (b.own_number != null) {
+      const v = phone10(b.own_number);
+      if (b.own_number && !v) throw fail('Enter a US or Canada number.');
+      if (v && v === (await settings(env)).sms_number) throw fail('That is the shared number.');
+      if (v && await first(env, 'SELECT 1 x FROM accounts WHERE own_number = ? AND id != ?', v, a.id)) throw fail('Another account has that number.', 409);
+      if (v) await run(env, 'UPDATE accounts SET own_number = ? WHERE id = ?', v, a.id);
+      else await env.DB.batch([stmt(env, 'UPDATE accounts SET own_number = NULL, num_status = NULL, num_until = NULL, num_fails = 0, num_retry = 0 WHERE id = ?', a.id),
+        stmt(env, `UPDATE form_runs SET status = 'stopped' WHERE account_id = ? AND status = 'open'`, a.id)]);
+    }
+    if (b.number_charge) {
+      if (!a.own_number) throw fail('Add their number first.');
+      if (!a.num_agreed) throw fail('They have not agreed to the charge yet. Ask them to press Request on their Account page.');
+      if ((a.num_status === 'active' || a.num_status === 'canceling') && a.num_until > Date.now()) throw fail('Already paid for this month.');
+      const r = await numberCharge(env, a);
+      if (!r.paid) throw fail('The charge is still processing.', 402);
+    }
     if (b.status) await run(env, 'UPDATE accounts SET status = ? WHERE id = ?', b.status === 'suspended' ? 'suspended' : 'active', a.id);
     if (b.status === 'suspended') await env.DB.batch([
       stmt(env, `UPDATE broadcasts SET status = 'canceled' WHERE account_id = ? AND status = 'scheduled'`, a.id),

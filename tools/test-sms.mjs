@@ -185,7 +185,7 @@ await incoming('2125550444', 'who is this'); await incoming('72345', 'your code'
 assert.equal(kept(), had + 3); assert.equal(world.texts.length, 0);
 
 // asking for an own number emails the owner, with the customer as reply-to
-await api('/number/request', {}, token);
+await api('/number/request', { agree: true }, token);
 const ask = world.emails.at(-1);
 assert.match(ask.subject, /Own number request/); assert.equal(ask.replyTo.email, 'a@example.com');
 
@@ -265,5 +265,63 @@ assert.match((await say('TOPUP'))[0], /turned off/);
 db.prepare('UPDATE accounts SET topup_credits = 300 WHERE id = ?').run(aid);
 await api('/plan/cancel', {}, token); await renewPlan();
 assert.equal(row().topup_credits, 0); assert.equal(row().sub_status, null);
+
+
+// own number: asked for, added by the owner, first charge by the owner's click, then renews
+db.prepare("DELETE FROM drafts").run(); db.prepare("DELETE FROM inbound").run(); db.prepare("DELETE FROM broadcasts").run();
+db.prepare('UPDATE accounts SET purchased_credits = 200, monthly_credits = 0 WHERE id = ?').run(aid);
+const admin = (body, status = 200) => api('/admin/account', { id: aid, ...body }, A, status);
+db.prepare('UPDATE accounts SET num_agreed = NULL').run(); db.prepare("DELETE FROM attempts").run();
+await api('/forms/save', { name: 'Kiddush', keyword: 'kiddush', questions: ['Your name?', 'Which Shabbos?'], done_msg: 'Got it.' }, token);
+const fid = (await api('/forms', null, token)).forms[0].id;
+await api('/groups/save', { name: 'Clash', keyword: 'KIDDUSH' }, token, 409);
+await api('/forms/send', { form_id: fid, numbers: ['8455550301'], consent: true }, token, 402);   // no own number
+await admin({ own_number: '(845) 555-0777' });
+await admin({ number_charge: true }, 400);   // not agreed
+await api('/number/request', {}, token, 400);
+await api('/number/request', { agree: true }, token);
+let n0 = world.charges.length;
+await admin({ number_charge: true });
+assert.equal(world.charges.length, n0 + 1); assert.equal(world.charges.at(-1).amount, 499);
+assert.equal((await api('/me', null, token)).account.own_number, '8455550777');
+await admin({ number_charge: true }, 400);
+
+const toOwn = async (from, text) => { world.texts.length = 0; const raw = JSON.stringify({ messageSid: 's' + ++sid, from, to: '+18455550777', body: text }); await api('/hook/sms', raw, '', 200, { 'X-SimpleSender-Signature': createHmac('sha256', 'hook').update(raw).digest('hex') }); await t.drain(); return world.texts.filter((x) => x.to === from.slice(-10)); };
+const have = async () => creditsNow();
+let c0 = await have();
+got = await toOwn('8455550301', 'Kiddush');
+assert.match(got[0].message, /^Shul A: 1\/2\) Your name\? Reply EXIT/); assert.equal(got[0].dedicatedNumber, '18455550777');
+assert.equal(await have(), c0 - 2);
+got = await toOwn('8455550301', 'Yes'); assert.match(got[0].message, /2\/2\) Which Shabbos/);
+got = await toOwn('8455550301', 'Parshas Bo'); assert.match(got[0].message, /Got it\./);
+assert.equal(await have(), c0 - 6);
+let res = await api('/forms/results?id=' + fid, null, token);
+assert.deepEqual(res.runs[0].answers, ['Yes', 'Parshas Bo']); assert.equal(res.runs[0].status, 'done');
+await api('/forms/results?id=' + fid, null, other, 404);
+// keyword does nothing on the shared number
+world.texts.length = 0; await incoming('8455550302', 'kiddush'); assert.equal(world.texts.length, 0);
+// sent by the account; a trusted number can answer one too
+world.texts.length = 0;
+await api('/forms/send', { form_id: fid, numbers: ['8455550303', boss], consent: true }, token); await t.drain();
+assert.equal(world.texts.length, 2); assert.ok(world.texts.every((x) => x.dedicatedNumber === '18455550777'));
+got = await toOwn(boss, 'Dovid'); assert.match(got[0].message, /2\/2\)/);
+got = await toOwn('8455550303', 'EXIT'); assert.match(got[0].message, /closed/);
+got = await toOwn('8455550303', 'hello'); assert.equal(got.length, 0);
+// STOP ends a form and opts out
+await toOwn(boss, 'STOP');
+assert.equal(one("SELECT COUNT(*) c FROM form_runs WHERE status = 'open'").c, 0);
+// out of credits: the form stops and nothing more goes out
+db.prepare('UPDATE accounts SET purchased_credits = 0, payg = 0, topup_credits = 0 WHERE id = ?').run(aid);
+got = await toOwn('8455550304', 'kiddush'); assert.equal(got.length, 0);
+// other messages also leave from the own number
+db.prepare('UPDATE accounts SET purchased_credits = 50 WHERE id = ?').run(aid);
+world.texts.length = 0; await api('/broadcasts/create', one1, token); await t.drain();
+assert.equal(world.texts[0].dedicatedNumber, '18455550777');
+// renewal, then cancel
+const numberDue = async () => { db.prepare('UPDATE accounts SET num_until = ?, num_retry = 0 WHERE id = ?').run(Date.now() - 1000, aid); db.prepare('UPDATE payments SET created = created - 4e6').run(); t.store.set('billingDue', 0); await t.drain(); return db.prepare('SELECT * FROM accounts WHERE id = ?').get(aid); };
+n0 = world.charges.length; let r0 = await numberDue();
+assert.equal(world.charges.length, n0 + 1); assert.equal(r0.num_status, 'active'); assert.ok(r0.num_until > Date.now() + 25 * 864e5);
+await api('/number/cancel', {}, token); r0 = await numberDue(); assert.equal(r0.num_status, null); assert.equal(world.charges.length, n0 + 1);
+assert.equal((await api('/me', null, token)).account.own_number, '');
 
 console.log('All texting tests passed.');

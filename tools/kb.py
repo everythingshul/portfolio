@@ -342,6 +342,8 @@ add('sms_how', ['how does texting work', 'how do i send a mass text', 'how to se
     "Create an account, add or upload your contacts, sort them into groups, then write your message and send it now, schedule it for one or more dates, or set it to repeat daily, weekly or monthly. You see how many credits it uses before you send.", p=2, **SMS)
 add('sms_join', ['shortcode', 'short code', 'keyword to join', 'join a group by text', 'text to join', 'sign up by text'],
     "Each group can have its own shortcode. People text it to our number to join, and reply STOP any time to leave.", p=1, **SMS)
+add('sms_forms', ['text form', 'sms form', 'forms by text', 'form by text', 'text survey', 'sms survey', 'rsvp by text', 'collect answers by text'],
+    "Accounts with their own number ($4.99 a month) can make forms by text: up to 10 questions, asked one at a time. People start one by texting your keyword, or you send it to them, and you see the answers in your portal. Every question and answer uses credits.", p=2, **SMS)
 add('sms_bytext', ['send by text', 'send from my phone', 'send from a flip phone', 'trusted number', 'trusted numbers', 'send without a computer'],
     "Yes. Add up to 3 trusted numbers to your account. From one of them, text your message to our number, check the cost we reply with, and reply SEND.", p=1, **SMS)
 add('sms_number', ['own number', 'my own number', 'dedicated number', 'private number', 'our own number'],

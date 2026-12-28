@@ -18,6 +18,8 @@ Pages: `/sms/` (public), `/sms/portal/` (customers), `/sms/admin/` (owner). This
 - "Sent" means SimpleSender accepted it (their API reports no delivery receipts).
 - Top-ups (`topup_credits`): a subscriber buys any monthly plan's credits once; they roll over only while the plan lasts. By text (`topup.js`): a trusted number sends TOPUP, picks one, and confirms with `PAY <amount> <last 4>`; accounts can turn this off.
 - Times are in the account's time zone (Eastern unless changed). The date picker (`sms/portal/calendar.js`) shows Jewish dates from the Hebcal.com API (CC BY 4.0, credited in the pop-up and terms).
+- Own number ($4.99/month): the customer requests it and agrees to the charge; the owner buys it in SimpleSender, adds it under Accounts in the admin and presses Charge $4.99 (first charge only; `billingJobs` renews it). Their messages then go from it (`messages.sender`), and texts to it count only for their account.
+- Forms (`forms.js`): only with an own number. Up to 10 questions, started by keyword or sent from the portal (a broadcast with `form_id`). Every text both ways uses credits. Answers are the one kind of incoming text a customer sees.
 - US and Canada numbers only.
 
 ## Free plan limits

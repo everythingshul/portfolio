@@ -1,5 +1,5 @@
 // Cards, payments, credits. Card numbers only ever go into Stripe's own fields; we keep the Stripe customer id.
-import { fail, id, all, first, run, stmt, settings, money, email, credits as balance, topupCredits } from './lib.js';
+import { fail, id, all, first, run, stmt, settings, money, email, credits as balance, topupCredits, NUMBER_CENTS } from './lib.js';
 
 // In production the main site's Worker makes the call with its Stripe key (env.MAIN); tests call Stripe directly.
 export async function stripe(env, path, params, idem) {
@@ -58,7 +58,7 @@ export async function setDefaultCard(env, a, pm) {
 export async function removeCard(env, a, pm) {
   await ownCard(env, a, pm);
   const left = (await listCards(env, a)).filter((c) => c.id !== pm);
-  if (!left.length && (a.payg || a.sub_status === 'active')) throw fail('Keep at least one card while you have a monthly plan or automatic top-up.');
+  if (!left.length && (a.payg || a.sub_status === 'active' || a.num_status === 'active')) throw fail('Keep at least one card while you have a monthly plan, your own number or automatic top-up.');
   await stripe(env, `/payment_methods/${pm}/detach`, {});
   if (a.default_pm === pm) await run(env, 'UPDATE accounts SET default_pm = ? WHERE id = ?', left[0]?.id || null, a.id);
   return { ok: true };
@@ -82,6 +82,11 @@ export async function fulfill(env, payId) {
     q.push(stmt(env, `UPDATE accounts SET purchased_credits = purchased_credits + ? WHERE id = ? AND ${pending}`, p.credits, p.account_id, p.id));
   } else if (p.kind === 'plan_topup') {
     q.push(stmt(env, `UPDATE accounts SET topup_credits = topup_credits + ? WHERE id = ? AND ${pending}`, p.credits, p.account_id, p.id));
+  } else if (p.kind === 'number') {
+    const a = await first(env, 'SELECT * FROM accounts WHERE id = ?', p.account_id);
+    const renewal = !!a.num_status && a.num_until <= now + 36e5 && a.num_until > now - 7 * 864e5;
+    q.push(stmt(env, `UPDATE accounts SET num_status = CASE WHEN ? = 1 AND num_status = 'canceling' THEN 'canceling' ELSE 'active' END, num_until = ?, num_fails = 0, num_retry = 0 WHERE id = ? AND ${pending}`,
+      renewal ? 1 : 0, addMonth(renewal ? a.num_until : now), p.account_id, p.id));
   } else if (p.kind === 'subscription') {
     const a = await first(env, 'SELECT * FROM accounts WHERE id = ?', p.account_id);
     const renewal = a.plan_id === p.plan_id && a.sub_status && a.period_end && a.period_end <= now + 36e5 && a.period_end > now - 7 * 864e5;
@@ -183,7 +188,7 @@ export async function autoTopup(env, a, b) {
 export const autoOn = (a, s) => !!a.payg && s.payg_enabled === '1';
 
 // Takes credits for a send: monthly first, then top-ups, then purchased. Returns where they came from.
-export async function reserve(env, accountId, need, reason) {
+export async function reserve(env, accountId, need, reason, together = false) {
   const s = await settings(env);
   let charged = false;
   for (let tries = 0; tries < 4; tries++) {
@@ -201,7 +206,9 @@ export async function reserve(env, accountId, need, reason) {
     const up = await run(env, 'UPDATE accounts SET monthly_credits = monthly_credits - ?, topup_credits = topup_credits - ?, purchased_credits = purchased_credits - ? WHERE id = ? AND monthly_credits = ? AND topup_credits = ? AND purchased_credits = ?',
       monthly, topup, purchased, a.id, a.monthly_credits, a.topup_credits, a.purchased_credits);
     if (up.meta.changes) {
-      await run(env, 'INSERT INTO ledger (account_id, delta, reason, at) VALUES (?,?,?,?)', a.id, -need, reason, Date.now());
+      // Many small charges for one thing (a form's texts) share one line a day.
+      const same = together && await run(env, 'UPDATE ledger SET delta = delta - ?, at = ? WHERE id = (SELECT MAX(id) FROM ledger WHERE account_id = ? AND reason = ? AND at > ?)', need, Date.now(), a.id, reason, Date.now() - 864e5);
+      if (!(same && same.meta.changes)) await run(env, 'INSERT INTO ledger (account_id, delta, reason, at) VALUES (?,?,?,?)', a.id, -need, reason, Date.now());
       return { monthly, topup, purchased, period_end: a.period_end };
     }
   }
@@ -260,7 +267,28 @@ export async function billingJobs(env) {
       }
     }
   }
+  if (!a && await renewNumber(env, now)) worked = true;
   await run(env, 'DELETE FROM attempts WHERE at < ?', now - 864e5);
   await run(env, 'DELETE FROM tokens WHERE expires < ?', now);
   return worked;
+}
+
+// An own number renews every month, after the owner's first charge (admin.js).
+export const numberCharge = (env, a) => charge(env, a, { kind: 'number', amount: NUMBER_CENTS, offSession: true, description: `Your own texting number (${a.own_number.replace(/^(\d{3})(\d{3})/, '$1-$2-')}), one month` });
+async function renewNumber(env, now) {
+  const a = await first(env, `SELECT * FROM accounts a WHERE num_status IS NOT NULL AND num_until <= ? AND num_retry <= ?
+    AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.account_id = a.id AND p.kind = 'number' AND p.status = 'pending') LIMIT 1`, now, now);
+  if (!a) return false;
+  if (a.num_status === 'canceling' || a.status !== 'active' || !a.own_number) { await run(env, 'UPDATE accounts SET num_status = NULL WHERE id = ?', a.id); return true; }
+  await run(env, 'UPDATE accounts SET num_retry = ? WHERE id = ?', now + 864e5, a.id);
+  try { await numberCharge(env, a); }
+  catch (e) {
+    if (e.status !== 402) { console.error('number renewal', e.message); return true; }
+    const fails = a.num_fails + 1, ended = fails >= 4;
+    await run(env, 'UPDATE accounts SET num_fails = ?, num_status = ? WHERE id = ?', fails, ended ? null : 'past_due', a.id);
+    const why = ended ? 'Your own number and your forms have stopped. Your messages now go from our shared number.' : 'We will try again tomorrow. Please update your card.';
+    await email(env, a.email, ended ? 'Your own number has stopped' : 'We could not charge your card for your number', [e.message, why], { label: 'Update card', url: `${env.SITE_URL}/sms/portal/#billing` });
+    if (ended) await email(env, env.ADMIN_EMAIL, `Number payment failed: ${a.org}`, [`${a.org}'s own number (${a.own_number}) stopped after four failed charges.`], null, a.email);
+  }
+  return true;
 }

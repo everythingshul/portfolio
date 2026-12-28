@@ -17,6 +17,10 @@ export const stmt = (env, sql, ...a) => env.DB.prepare(sql).bind(...a);
 export const topupCredits = (a) => (a.sub_status === 'past_due' ? 0 : a.topup_credits);
 export const credits = (a) => a.monthly_credits + topupCredits(a) + a.purchased_credits;
 
+// The account's own number while it is paid for (or a failed renewal is still being retried), else ''.
+export const activeNumber = (a) => (a.own_number && ['active', 'canceling', 'past_due'].includes(a.num_status) ? a.own_number : '');
+export const NUMBER_CENTS = 499;   // a month, for an own number
+
 // US and Canada numbers only (keeps premium international numbers from being billed to us). Returns 10 digits or ''.
 export const phone10 = (v) => {
   let d = String(v ?? '').replace(/\D/g, '');
