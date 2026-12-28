@@ -780,3 +780,6 @@ html.no-motion .project::before { transform: none !important; }
   .sms-cta b { font-size: 0.72rem; }
 }
 @media (prefers-reduced-motion: reduce) { .sms-cta { transition: none; } }
+
+.chat-nudge button { background: none; border: 0; color: inherit; opacity: .6; font-size: 18px; line-height: 1; margin-left: 10px; padding: 0 2px; cursor: pointer; vertical-align: middle; }
+.chat-nudge button:hover { opacity: 1; }

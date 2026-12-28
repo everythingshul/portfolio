@@ -68,7 +68,7 @@ SECTIONS = [
 <p>If we become aware that a security incident has affected personal information in your Customer Content, we will tell you without undue delay and help you meet any notice duties you have.</p>'''),
 
     ('website', 'Using our website, chat and voice notes', '''
-<p>Our website is for general information. The chat assistant, Chesky, is an automated assistant that gives pre-written answers and is not a person. His answers may be incomplete or out of date, are not professional advice, and do not create a contract, quote or promise. Ask the team to confirm anything that matters.</p>
+<p>Our website is for general information. The chat assistant, Chesky, is an automated assistant that gives pre-written and AI-written answers and is not a person. His answers may be incomplete or out of date, are not professional advice, and do not create a contract, quote or promise. Ask the team to confirm anything that matters.</p>
 <p>If you ask for a person, send a voice note, or use the contact form, we receive your message and contact details so that we can reply. Please do not send passwords, payment card numbers or other highly sensitive information that way.</p>
 <p>Do not use the website to break the law, to harm or impersonate anyone, to collect data from it in bulk by automated means, or to interfere with how it works. We may block access that looks abusive.</p>'''),
 

@@ -249,17 +249,30 @@
       <fieldset class="qcard"><legend>Nudge (optional)</legend><div class="two"><label>Send after<input name="nudge_n" type="number" min="0" step="any" value="${amount}" /></label><label>&nbsp;<select name="nudge_unit"><option value="60">hours</option><option value="1440"${unit === 1440 ? ' selected' : ''}>days</option></select></label></div>
         <label>What the nudge says<textarea name="nudge_msg" rows="2" maxlength="300" dir="auto">${esc(f?.nudge_msg || '')}</textarea></label>${hint('One reminder to each student who has not submitted, counted from when the test was sent to them (or from the start). We add “Reply START TEST to take it.” Uses credits.')}</fieldset>`;
     const done = dialog({ title: f ? `Edit ${kind}` : `New ${kind}`, ok: f ? 'Save' : `Create ${kind}`,
-      submit: (v) => call('/forms/save', { ...(test ? { opens: when.opens || null, closes: when.closes || null, nudge_mins: Math.round((Number(v.nudge_n) || 0) * Number(v.nudge_unit)), nudge_msg: v.nudge_msg } : { notify: !!v.notify }), kind, id: f?.id, name: v.name, keyword: v.keyword, intro: v.intro, done_msg: v.done_msg, questions: list.map((q) => ({ ...q, options: (q.options || []).filter((o) => o.trim()) })) }),
-      body: field('name', test ? 'Test name (students see it with their mark)' : 'Form name (only you see it)', 'text', `required maxlength="60" dir="auto" value="${esc(f?.name || '')}"`) +
+      submit: (v) => call('/forms/save', { ...(test ? { opens: when.opens || null, closes: when.closes || null, nudge_mins: Math.round((Number(v.nudge_n) || 0) * Number(v.nudge_unit)), nudge_msg: v.nudge_msg } : { notify: !!v.notify, lang: v.lang }), kind, id: f?.id, name: v.name, keyword: v.keyword, intro: v.intro, done_msg: v.done_msg, questions: list.map((q) => ({ ...q, options: (q.options || []).filter((o) => o.trim()) })) }),
+      body: (!test && !f && me.ai ? '<fieldset class="qcard aibox"><legend>Create with AI</legend><label>What is the form for? Write in English, Hebrew or Yiddish.<textarea id="aiabout" rows="3" maxlength="1500" dir="auto" placeholder="Bus change requests: parent and child name, new drop-off address, and for how long"></textarea></label><div class="actions"><button type="button" class="btn sm" id="aigo">Write it for me</button></div><p class="fine">Claude writes a first draft below. Check it, change what you like, then create the form.</p></fieldset>' : '') +
+        field('name', test ? 'Test name (students see it with their mark)' : 'Form name (only you see it)', 'text', `required maxlength="60" dir="auto" value="${esc(f?.name || '')}"`) +
         field('keyword', 'Keyword people text to start it (optional)', 'text', `maxlength="20" value="${esc(f?.keyword || '')}" style="text-transform:uppercase"`) +
         field('intro', 'Opening words (optional)', 'text', `maxlength="160" dir="auto" value="${esc(f?.intro || '')}"`) +
         (test ? '<p class="fine">The first text tells students they can reply BACK to fix the question before. After the last question they see all their answers, can reply a number to change one, and reply SUBMIT to send the test.</p>' : '') +
         '<div id="qs"></div><button type="button" class="btn-line sm" id="addq">Add a question</button>' +
         schedule + field('done_msg', test ? 'Extra words after “successfully submitted” (optional)' : 'Thank-you message (optional)', 'text', `maxlength="160" dir="auto" value="${esc(f?.done_msg || '')}"`) +
-        (test ? '' : `<label class="check"><input type="checkbox" name="notify"${!f || f.notify ? ' checked' : ''} /><span>Email me every time someone fills this out (to ${esc(me.account.email)}).</span></label>`) });
+        (test ? '' : `<label>Language of our reply instructions<select name="lang">${[['', 'Choose from the questions'], ['en', 'English'], ['he', 'עברית'], ['yi', 'ייִדיש']].map(([v, l]) => `<option value="${v}"${(f?.lang || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label><label class="check"><input type="checkbox" name="notify"${!f || f.notify ? ' checked' : ''} /><span>Email me every time someone fills this out (to ${esc(me.account.email)}).</span></label>`) });
     const box = [...document.querySelectorAll('dialog')].at(-1), qs = box.querySelector('#qs');
     box.classList.add('builder');
     const draw = () => { qs.innerHTML = list.map(card).join(''); box.querySelector('#addq').hidden = list.length >= most; };
+    box.querySelector('#aigo')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget, about = box.querySelector('#aiabout').value.trim();
+      if (!about) { toast('Say what the form is for.', true); return; }
+      btn.disabled = true; btn.textContent = 'Writing…';
+      try {
+        const { draft } = await call('/forms/draft', { description: about });
+        for (const k of ['name', 'keyword', 'intro', 'done_msg', 'lang']) box.querySelector(`[name="${k}"]`).value = draft[k] || '';
+        list.splice(0, list.length, ...draft.questions);
+        draw();
+      } catch (err) { toast(err.message, true); }
+      btn.disabled = false; btn.textContent = 'Write it again';
+    });
     qs.addEventListener('input', (e) => {
       const el = e.target, q = list[el.dataset.q], k = el.dataset.k;
       if (!q) return;

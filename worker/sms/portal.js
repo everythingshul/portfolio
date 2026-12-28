@@ -193,7 +193,7 @@ export async function portalRoutes(env, request, a, path, url, b) {
       own_number: activeNumber(a), num_status: a.num_status, num_until: a.num_until, num_agreed: !!a.num_agreed, payg: !!a.payg, reload: a.reload_cents,
       plan_id: a.plan_id, plan: a.plan_name, price: a.sub_price, sub_status: a.sub_status, period_end: a.period_end }, counts,
       number: activeNumber(a) || s.sms_number, number_cents: NUMBER_CENTS,
-      testing: { on: await forms.onSale(env, a), status: a.test_status, until: a.test_until, plan: a.test_plan_name, plan_id: a.test_plan_id, price: a.test_price, students: a.test_students, tests: a.test_tests }, trusted: await all(env, 'SELECT phone, name FROM trusted WHERE account_id = ? ORDER BY created', a.id),
+      ai: !!(env.AI || (env.MAIN && (await env.MAIN.ready()).ai)), testing: { on: await forms.onSale(env, a), status: a.test_status, until: a.test_until, plan: a.test_plan_name, plan_id: a.test_plan_id, price: a.test_price, students: a.test_students, tests: a.test_tests }, trusted: await all(env, 'SELECT phone, name FROM trusted WHERE account_id = ? ORDER BY created', a.id),
       pricing: { payg_enabled: s.payg_enabled === '1', rate: Number(s.payg_rate_cents), min: Number(s.topup_min_cents), mms: Number(s.mms_credits), gsm: Number(s.gsm_chars), uni: Number(s.uni_chars) } };
   }
   if (path === '/resend') { await limit(env, 'verify:' + a.id, 3, 36e5); await sendVerify(env, a); return { ok: true }; }
@@ -270,6 +270,7 @@ export async function portalRoutes(env, request, a, path, url, b) {
   if (path === '/testing/cancel') { await run(env, `UPDATE accounts SET test_status = 'canceling' WHERE id = ? AND test_status IS NOT NULL`, a.id); return { ok: true }; }
   if (path === '/testing/resume') { await run(env, `UPDATE accounts SET test_status = 'active' WHERE id = ? AND test_status = 'canceling'`, a.id); return { ok: true }; }
   if (get && path === '/forms/results') return forms.results(env, a, url.searchParams.get('id'));
+  if (path === '/forms/draft') return forms.draftForm(env, a, b);
   if (path === '/forms/save') return forms.saveForm(env, a, b, RESERVED);
   if (path === '/forms/delete') return forms.deleteForm(env, a, b);
   if (path === '/forms/send') return sendForm(env, a, b);

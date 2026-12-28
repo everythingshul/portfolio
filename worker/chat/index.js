@@ -16,6 +16,7 @@
 //     /admin/b/*      customers (CRM), invoices, quotes, payments, reports (billing-admin.js)
 //
 // Conversations live in the CHAT KV namespace. Email goes out through Brevo.
+import { aiReady, chesky } from './ai.js';
 import { adminNotification, customerConfirmation, customerReply, digestEmail } from './emails.js';
 import { brevo } from './mail.js';
 import { upsertLead } from './billing.js';
@@ -197,6 +198,30 @@ async function logEvent(request, env, h) {
   }
   return json({ ok: true }, 200, h);
 }
+
+// Chesky answering with Claude. Limited per visitor and per day, because every answer costs money.
+async function ask(request, env, h) {
+  if (!aiReady(env)) return json({ error: 'off' }, 503, h);
+  let b;
+  try { b = await request.json(); } catch { return json({ error: 'Invalid request' }, 400, h); }
+  const history = (Array.isArray(b.history) ? b.history : []).slice(-8)
+    .map((m) => ({ role: m.role === 'bot' ? 'bot' : 'user', text: scrubChat(clean(m.text, 600)) })).filter((m) => m.text);
+  while (history.length && history[0].role === 'bot') history.shift();
+  if (!history.length || history[history.length - 1].role !== 'user') return json({ error: 'Invalid request' }, 400, h);
+  if (await limited(env, request, 'ask', 30)) return json({ error: 'busy' }, 429, h);
+  const day = 'ai:' + new Date().toISOString().slice(0, 10);
+  const used = parseInt((await env.CHAT.get(day)) || '0', 10);
+  if (used >= 500) return json({ error: 'busy' }, 429, h);
+  await env.CHAT.put(day, String(used + 1), { expirationTtl: 172800 });
+  try {
+    const text = await chesky(env, { history, taught: (await getLearned(env)).slice(0, 80) });
+    return json({ text: text.replace(/\s*\[TEAM\]/g, '').trim(), team: text.includes('[TEAM]') }, 200, h);
+  } catch (e) {
+    console.error('chesky', e.message);
+    return json({ error: 'unavailable' }, 502, h);
+  }
+}
+const scrubChat = (t) => t.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[email]').replace(/\+?\d[\d\s().-]{8,}\d/g, '[number]');
 
 async function learnedPublic(env, h) {
   const list = await getLearned(env);
@@ -519,6 +544,8 @@ export default {
       if (url.pathname === '/send' && request.method === 'POST') return await send(request, env, h);
       if (url.pathname === '/poll' && request.method === 'GET') return await poll(url, env, h);
       if (url.pathname === '/learned' && request.method === 'GET') return await learnedPublic(env, h);
+      if (url.pathname === '/ask' && request.method === 'GET') return json({ ai: aiReady(env) }, 200, h);
+      if (url.pathname === '/ask' && request.method === 'POST') return await ask(request, env, h);
       if (url.pathname === '/log' && request.method === 'POST') return await logEvent(request, env, h);
       if (url.pathname === '/t' && request.method === 'POST') return await ingest(request, env, h);
       if (url.pathname === '/i' && request.method === 'GET') return await invoicePage(request, url, env, h);

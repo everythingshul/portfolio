@@ -433,7 +433,7 @@ def privacy_html():
     <h2>If you are our customer</h2>
     <p>We keep your contact details, our invoices and quotes, and payment records so we can bill you and support you. Card and bank payments are handled by Stripe on its own secure page; card numbers never reach this website or our systems. We do not sell or share this information.</p>
     <h2>Contact form and chat</h2>
-    <p>If you send a message or ask to talk to the team in the chat, your message and email address go to us so we can reply. If you record a voice note, the recording goes to us the same way and is only used to listen and reply. Questions the chat could not answer are saved without any personal details so we can teach it better answers.</p>
+    <p>If you send a message or ask to talk to the team in the chat, your message and email address go to us so we can reply. If you record a voice note, the recording goes to us the same way and is only used to listen and reply. Questions the chat could not answer are saved without any personal details so we can teach it better answers. What you type in the chat may be sent to Anthropic (Claude), which writes the reply.</p>
     <h2>Terms</h2>
     <p>The rules for using this website and for working with us are in our <a href="terms.html">Terms and Conditions</a>.</p>
     <h2>Questions</h2>

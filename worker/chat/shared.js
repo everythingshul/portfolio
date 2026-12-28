@@ -3,6 +3,7 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { brevo } from './mail.js';
 import { getSettings } from './billing.js';
+import { aiReady, formDraft } from './ai.js';
 
 const PATHS = /^\/(customers|setup_intents|payment_intents|payment_methods)(\/|\?|$)/;
 
@@ -29,5 +30,6 @@ export class Shared extends WorkerEntrypoint {
     for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
     return r === 0;
   }
-  async ready() { return { cards: !!this.env.STRIPE_SECRET_KEY, email: !!this.env.BREVO_API_KEY }; }
+  async formDraft(description) { return formDraft(this.env, description); }
+  async ready() { return { cards: !!this.env.STRIPE_SECRET_KEY, email: !!this.env.BREVO_API_KEY, ai: aiReady(this.env) }; }
 }

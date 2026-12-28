@@ -351,6 +351,16 @@ db.prepare('UPDATE accounts SET own_number = ?, num_status = ?, num_until = ?, n
 db.prepare('DELETE FROM inbound').run(); db.prepare('DELETE FROM attempts').run(); db.prepare('DELETE FROM optouts').run();
 const nid = (await api('/forms/save', { name: 'Notify', keyword: 'notify', notify: true, questions: ['Where to?'] }, token)).id;
 assert.equal((await api('/forms', null, token)).forms.find((f) => f.id === nid).notify, 1);
+const { askText: ask_, checkAnswer: check_ } = await import('../worker/sms/questions.js');
+assert.match(ask_({ lang: 'he' }, [{ q: 'שם?', type: 'yesno' }], 0), /השיבו כן או לא\. ליציאה השיבו EXIT\./);
+assert.equal(check_({ type: 'yesno' }, 'ניין', { lang: 'yi' }).value, 'No');
+assert.equal(check_({ type: 'number' }, 'x', { lang: 'yi' }).error, 'ביטע שיקט א נומער.');
+await api('/forms/draft', { description: 'bus changes' }, token, 503);
+t.env.AI = { formDraft: async () => ({ form: { lang: 'yi', name: 'באס', keyword: 'bus change', intro: '', done_msg: 'א דאנק', questions: [{ q: 'נאמען?', type: 'name', options: [] }, { q: 'ווי?', type: 'choice', options: ['only'] }] } }) };
+const drafted = (await api('/forms/draft', { description: 'באס ענדערונגען' }, token)).draft;
+assert.equal(drafted.keyword, 'BUSCHANGE'); assert.equal(drafted.questions[1].type, 'short'); delete t.env.AI;
+const hid = (await api('/forms/save', { name: 'עברית', questions: ['מה שמך?'] }, token)).id;
+assert.equal((await api('/forms', null, token)).forms.find((f) => f.id === hid).lang, 'he');
 await api('/forms/save', { name: 'Typed', keyword: 'typed', questions: [{ q: 'Email?', type: 'email' }, { q: 'Extra?', type: 'short' }] }, token);
 got = await toOwn('8455550400', 'typed'); assert.match(got[0].message, /Email\?/);
 got = await toOwn('8455550400', 'nope'); assert.match(got[0].message, /not an email/);

@@ -48,6 +48,14 @@ To change project copy, order, links or media: edit PROJECTS in tools/build.py, 
 `python3 tools/build.py`, and if a poster/screenshot changed, `node tools/og.js`
 (needs Playwright; set PLAYWRIGHT_PATH if it is not on the default path). Commit the output.
 
+## Keep Chesky up to date
+
+Whenever a feature, price or policy changes, update Chesky in the same change: his stored replies in `tools/kb.py` (then run
+`python3 tools/build.py`). With Claude connected (`worker/chat/ai.js`, secret `ANTHROPIC_API_KEY`) he also reads the live home
+and texting pages and the current texting prices, so what those pages say must be right. Portal how-to that is on no public page goes
+in the `extra` text in `ai.js`. His pop-ups are the `POPS` list in `js/chat.js`. The chat Worker needs `npm install` in
+`worker/chat` before `wrangler deploy`.
+
 ## Theme
 
 Dark theme (client prefers it; do not switch back to a light theme): near-black navy background

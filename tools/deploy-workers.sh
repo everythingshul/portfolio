@@ -20,6 +20,7 @@ cd "$(dirname "$0")/.."
 SITE="https://everythingshul.com"
 API="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
 WR="npx --yes wrangler@4"
+(cd worker/chat && npm install --no-audit --no-fund >/dev/null)
 cf() { curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" "$@"; }
 pj() { python3 -c "import sys,json; d=json.load(sys.stdin); $1"; }
 

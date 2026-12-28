@@ -314,3 +314,5 @@ dialog.builder { width: min(560px, calc(100vw - 20px)); }
   #printout footer span { font-size: 8.5pt; color: #5a6784; }
   #printout footer img { height: 11mm; width: auto; }
 }
+
+.aibox textarea { width: 100%; }

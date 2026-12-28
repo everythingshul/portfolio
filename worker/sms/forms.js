@@ -2,7 +2,7 @@
 // texting its keyword to that number, or the account sends it to people. Every text, both ways, uses the account's credits.
 import { fail, id, clean, oneLine, all, first, run, stmt, settings, fullText, creditsFor, email, activeNumber, limit } from './lib.js';
 import { reserve, takeSeats } from './billing.js';
-import { parseQuestions, cleanQuestions, askText, checkAnswer } from './questions.js';
+import { parseQuestions, cleanQuestions, askText, checkAnswer, words as words_, LANGS } from './questions.js';
 
 const OPEN = 864e5, TEST_OPEN = 7 * 864e5;   // a form waits a day for the next answer, a test a week
 const waits = (kind) => (kind === 'test' ? TEST_OPEN : OPEN);
@@ -125,17 +125,17 @@ export async function handleForm(env, a, { from, body, media, words }) {
   if (f.kind === 'test') return testReply(env, a, f, r, s, { from, body, media, words });
   const answers = JSON.parse(r.answers), list = parseQuestions(f.questions), q = list[r.step];
   let status = 'open', step = r.step, tries = r.tries, text, took = false;
-  if (word === 'EXIT') { status = 'stopped'; text = 'Okay, the form is closed.'; }
+  if (word === 'EXIT') { status = 'stopped'; text = words_(f).closed; }
   else {
-    const got = checkAnswer(q, body);
+    const got = checkAnswer(q, body, f);
     if (!got.error) { answers.push(got.value); took = true; }
-    else if (++tries >= 5) { status = 'stopped'; text = 'The form is closed. You can start it again.'; }
-    else text = `${got.error} (EXIT to leave)`;
+    else if (++tries >= 5) { status = 'stopped'; text = words_(f).again; }
+    else text = `${got.error} (${words_(f).exitShort})`;
   }
   if (took) {
     step++; tries = 0;
     if (step >= list.length) status = 'done';
-    text = status === 'done' ? f.done_msg || 'Thank you, we got your answers.' : askText(f, list, step);
+    text = status === 'done' ? f.done_msg || words_(f).done : askText(f, list, step);
   }
   text = fullText(a.org, text);
   if (!await pay(env, a, f, creditsFor(s, body || ' ', media) + creditsFor(s, text))) status = 'stopped', text = '';
@@ -225,9 +225,25 @@ async function testReply(env, a, f, r, s, { from, body, media, words }) {
 /* ---------- the portal ---------- */
 const own = async (env, a, fid) => (await first(env, 'SELECT * FROM forms WHERE id = ? AND account_id = ?', fid || '', a.id)) || Promise.reject(fail('Form not found.', 404));
 
+// A first draft written by Claude from a description. Nothing is saved until the customer saves it.
+export async function draftForm(env, a, b) {
+  const about = clean(b.description, 1500);
+  if (about.length < 5) throw fail('Say what the form is for.');
+  const ai = env.AI || env.MAIN;
+  if (!ai?.formDraft) throw fail('AI is not set up yet.', 503);
+  await limit(env, 'aiform:' + a.id, 20, 864e5);
+  const lang = LANGS.includes(b.lang) ? b.lang : '';
+  const got = await ai.formDraft(`${lang ? `Write the form in ${{ en: 'English', he: 'Hebrew', yi: 'Yiddish' }[lang]}.\n` : ''}${about}`);
+  if (got.error) throw fail(got.error, 502);
+  const f = got.form;
+  const questions = cleanQuestions((f.questions || []).slice(0, 10).map((q) => (q.type === 'choice' && !(q.options?.length >= 2) ? { ...q, type: 'short' } : { ...q, options: (q.options || []).slice(0, 10) })));
+  const keyword = String(f.keyword || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20);
+  return { draft: { lang: LANGS.includes(f.lang) ? f.lang : 'en', name: oneLine(f.name, 60), keyword, intro: oneLine(f.intro, 160), done_msg: oneLine(f.done_msg, 160), questions } };
+}
+
 export async function listForms(env, a, kind = 'form') {
   if (kind === 'test') await needSale(env, a);
-  const rows = await all(env, `SELECT f.id, f.name, f.kind, f.keyword, f.intro, f.done_msg, f.mark_msg, f.questions, f.opens, f.closes, f.nudge_mins, f.nudge_msg, f.notify,
+  const rows = await all(env, `SELECT f.id, f.name, f.kind, f.keyword, f.intro, f.done_msg, f.mark_msg, f.questions, f.opens, f.closes, f.nudge_mins, f.nudge_msg, f.notify, f.lang,
     (SELECT COUNT(*) FROM form_runs r WHERE r.form_id = f.id AND ${kind === 'test' ? "r.status = 'done'" : "r.answers != '[]'"}) answered,
     (SELECT COUNT(*) FROM form_runs r WHERE r.form_id = f.id AND r.status = 'done' AND r.marked IS NULL) unmarked FROM forms f WHERE f.account_id = ? AND f.kind = ? ORDER BY f.created DESC`, a.id, kind);
   return { forms: rows.map((f) => ({ ...f, first: kind === 'test' ? invite(a, f) : question(f, 0), questions: parseQuestions(f.questions) })) };
@@ -268,6 +284,8 @@ export async function saveForm(env, a, b, reserved) {
     await run(env, 'INSERT INTO forms (id, account_id, name, keyword, intro, done_msg, questions, created, kind) VALUES (?,?,?,?,?,?,?,?,?)', b.id, a.id, name, keyword, intro, done, JSON.stringify(questions), Date.now(), kind);
   }
   if (kind === 'form' && b.notify !== undefined) await run(env, 'UPDATE forms SET notify = ? WHERE id = ?', b.notify ? 1 : 0, b.id);
+  // A form with Hebrew letters and no language chosen gets the Hebrew wording.
+  if (kind === 'form') await run(env, 'UPDATE forms SET lang = ? WHERE id = ?', LANGS.includes(b.lang) ? b.lang : /[\u0590-\u05FF]/.test(questions.map((q) => q.q).join('')) ? 'he' : 'en', b.id);
   if (kind === 'test') {
     await run(env, 'UPDATE forms SET opens = ?, closes = ?, nudge_mins = ?, nudge_msg = ? WHERE id = ?', opens, closes, nudgeMins || null, nudgeMsg, b.id);
     await run(env, `UPDATE broadcasts SET body = ?, send_at = CASE WHEN ? > ? THEN ? ELSE send_at END WHERE form_id = ? AND status = 'scheduled'`, invite(a, { name, closes }), opens || 0, Date.now(), opens || 0, b.id);

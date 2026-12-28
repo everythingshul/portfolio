@@ -829,6 +829,20 @@
     });
   });
 
+  // Is Claude connected on the chat server? Asked once a visit.
+  let aiOn = null;
+  const askClaude = async () => {
+    if (!ENDPOINT || aiOn === false) return null;
+    try {
+      if (aiOn === null) aiOn = !!(await (await fetch(`${ENDPOINT}/ask`)).json()).ai;
+      if (!aiOn) return null;
+      const history = state.history.filter((m) => m.text && (m.role === 'user' || m.role === 'bot')).slice(-8).map((m) => ({ role: m.role, text: m.text }));
+      const res = await fetch(`${ENDPOINT}/ask`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ history }), signal: AbortSignal.timeout(20000) });
+      const data = res.ok ? await res.json() : null;
+      return data && data.text ? data : null;
+    } catch (e) { return null; }   // the stored answers still work
+  };
+
   async function ask(text) {
     text = text.trim();
     if (!text || busy) return;
@@ -844,7 +858,13 @@
     const t = typing();
     const started = Date.now();
 
+    const offered = state.pending === 'offer';
     let reply = respondAll(text, state);
+    // Claude answers when he is connected. Sums and dates, handing over to the team and yes/no to that offer stay as they are.
+    if (!(reply && (reply.entry === 'util' || reply.action) || offered && YES.test(norm(text)))) {
+      const ai = await askClaude();
+      if (ai) reply = { text: ai.text, links: (reply && reply.links) || [], chips: ai.team ? [TEAM, 'No thanks'] : [], action: ai.team ? 'offer' : null, project: reply && reply.project, entry: 'ai', fb: true };
+    }
     if (reply) {
       if (reply.entry === 'util') T('tool'); else T('match', { e: reply.entry || 'other' });
     } else if (isRandomQuestion(text)) {
@@ -977,6 +997,50 @@
 
   loadLearned();
 
-  const nudged = ssGet(STORE + '-nudged');
-  if (!nudged && !m) setTimeout(() => { if (!isOpen) nudge.classList.add('show'); }, 7000);
+  /* ------------------------------------------------------------------ pop-ups that fit what the visitor is looking at */
+  // [where on the site, which part of the page, what he says, what he is asked when it is tapped]
+  const POPS = [
+    ['/sms', '#forms', 'Collecting RSVPs or bus changes? I can explain forms by text.', 'How do forms by text work?'],
+    ['/sms', '#testing', 'Teaching a class? Ask me about tests by text.', 'How do tests by text work?'],
+    ['/sms', '', 'Want to text your whole shul? Ask me what it costs.', 'How much is texting?'],
+    ['/contact', '', 'Not sure what to write? Ask me first, I answer right away.', 'What can you help me with?'],
+    ['/', '#process', 'Have something you want built? Tell me about it.', 'Can you build something custom for us?'],
+    ['/', '#texting', 'Want to text your whole shul? Ask me what it costs.', 'How much is texting?'],
+    ['/', '#drm', 'Looking to keep track of donors? Ask me about DRM.', 'Tell me about DRM'],
+    ['/', '#mamudem', 'Planning a dinner? Ask me about tickets and check-in.', 'Tell me about Mamudem'],
+    ['/', '#kipashairbp', 'Running a gift card program? I can tell you how ours works.', 'Tell me about Kipas Hair BP'],
+    ['/', '#fundraise', 'Raising money at an event? Ask me about the live wall.', 'Tell me about Fundraise Wall'],
+    ['/', '#getabusny', 'Need a bus? Ask me about Get A Bus.', 'Tell me about Get A Bus'],
+    ['/', '#airchat', 'Flying soon? Ask me how to chat with no internet.', 'Tell me about AirChat'],
+    ['/', '', "Hi, I'm Chesky. Ask me anything!", ''],
+  ];
+  const here = location.pathname.startsWith('/sms') ? '/sms' : location.pathname.startsWith('/contact') ? '/contact' : '/';
+  let question = '', shown = 0, timer = null;
+  const seen = (ssGet(STORE + '-pops') || '').split('|').filter(Boolean);
+  const pop = ([, part, says, q]) => {
+    const key = here + part;
+    if (isOpen || human || ssGet(STORE + '-nudged') || shown >= 2 || seen.includes(key)) return;
+    shown++; seen.push(key); ssSet(STORE + '-pops', seen.join('|'));
+    question = q;
+    nudge.innerHTML = `<span>${esc(says)}</span><button type="button" aria-label="No thanks">×</button>`;
+    nudge.classList.add('show');
+    setTimeout(() => nudge.classList.remove('show'), 12000);
+  };
+  nudge.addEventListener('click', (e) => {
+    if (e.target.closest('button')) { e.stopImmediatePropagation(); nudge.classList.remove('show'); ssSet(STORE + '-nudged', '1'); return; }
+    if (question) { const q = question; question = ''; setTimeout(() => ask(q), 350); }
+  }, true);
+  const mine = POPS.filter((p) => p[0] === here);
+  const general = mine.find((p) => !p[1]);
+  if (!m) setTimeout(() => { if (!shown) pop(general); }, 9000);
+  if ('IntersectionObserver' in window) {
+    // Someone has to stay on a part of the page for a few seconds before he says anything about it.
+    const watch = new IntersectionObserver((list) => list.forEach((x) => {
+      if (!x.isIntersecting) { if (timer && timer.el === x.target) { clearTimeout(timer.id); timer = null; } return; }
+      const p = mine.find((c) => c[1] === '#' + x.target.id);
+      if (timer) clearTimeout(timer.id);
+      timer = { el: x.target, id: setTimeout(() => pop(p), 4000) };
+    }), { rootMargin: '-35% 0px -45% 0px' });
+    mine.forEach((p) => { const node = p[1] && document.getElementById(p[1].slice(1)); if (node) watch.observe(node); });
+  }
 })();
