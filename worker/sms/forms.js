@@ -141,7 +141,15 @@ export async function handleForm(env, a, { from, body, media, words }) {
   if (!await pay(env, a, f, creditsFor(s, body || ' ', media) + creditsFor(s, text))) status = 'stopped', text = '';
   await run(env, 'UPDATE form_runs SET step = ?, tries = ?, answers = ?, status = ?, at = ? WHERE id = ?', step, tries, JSON.stringify(answers), status, Date.now(), r.id);
   if (text) await say(text);
+  if (status === 'done' && f.notify) await tellOwner(env, a, f, list, answers, from);
   return status === 'done' ? `finished form ${f.name}` : `form ${f.name}`;
+}
+
+// The account's email, each time someone finishes a form that asks for it.
+async function tellOwner(env, a, f, list, answers, from) {
+  const c = await first(env, `SELECT TRIM(COALESCE(first,'') || ' ' || COALESCE(last,'')) name FROM contacts WHERE account_id = ? AND phone = ?`, a.id, from);
+  await email(env, a.email, `New answers: ${f.name}`, [`From ${c?.name ? `${c.name}, ` : ''}${from}`, ...list.map((q, i) => `${q.q}: ${answers[i] ?? ''}`)],
+    { label: 'See all answers', url: `${env.SITE_URL}/sms/portal/#forms?id=${f.id}` });
 }
 
 /* ---------- tests: BACK, checking all answers, then SUBMIT ---------- */
@@ -219,7 +227,7 @@ const own = async (env, a, fid) => (await first(env, 'SELECT * FROM forms WHERE 
 
 export async function listForms(env, a, kind = 'form') {
   if (kind === 'test') await needSale(env, a);
-  const rows = await all(env, `SELECT f.id, f.name, f.kind, f.keyword, f.intro, f.done_msg, f.mark_msg, f.questions, f.opens, f.closes, f.nudge_mins, f.nudge_msg,
+  const rows = await all(env, `SELECT f.id, f.name, f.kind, f.keyword, f.intro, f.done_msg, f.mark_msg, f.questions, f.opens, f.closes, f.nudge_mins, f.nudge_msg, f.notify,
     (SELECT COUNT(*) FROM form_runs r WHERE r.form_id = f.id AND ${kind === 'test' ? "r.status = 'done'" : "r.answers != '[]'"}) answered,
     (SELECT COUNT(*) FROM form_runs r WHERE r.form_id = f.id AND r.status = 'done' AND r.marked IS NULL) unmarked FROM forms f WHERE f.account_id = ? AND f.kind = ? ORDER BY f.created DESC`, a.id, kind);
   return { forms: rows.map((f) => ({ ...f, first: kind === 'test' ? invite(a, f) : question(f, 0), questions: parseQuestions(f.questions) })) };
@@ -259,6 +267,7 @@ export async function saveForm(env, a, b, reserved) {
     b.id = id();
     await run(env, 'INSERT INTO forms (id, account_id, name, keyword, intro, done_msg, questions, created, kind) VALUES (?,?,?,?,?,?,?,?,?)', b.id, a.id, name, keyword, intro, done, JSON.stringify(questions), Date.now(), kind);
   }
+  if (kind === 'form' && b.notify !== undefined) await run(env, 'UPDATE forms SET notify = ? WHERE id = ?', b.notify ? 1 : 0, b.id);
   if (kind === 'test') {
     await run(env, 'UPDATE forms SET opens = ?, closes = ?, nudge_mins = ?, nudge_msg = ? WHERE id = ?', opens, closes, nudgeMins || null, nudgeMsg, b.id);
     await run(env, `UPDATE broadcasts SET body = ?, send_at = CASE WHEN ? > ? THEN ? ELSE send_at END WHERE form_id = ? AND status = 'scheduled'`, invite(a, { name, closes }), opens || 0, Date.now(), opens || 0, b.id);

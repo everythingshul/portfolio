@@ -293,7 +293,10 @@ got = await toOwn('8455550301', 'Kiddush');
 assert.match(got[0].message, /^Shul A: 1\/2\) Your name\?\nReply EXIT/); assert.equal(got[0].dedicatedNumber, '18455550777');
 assert.equal(await have(), c0 - 2);
 got = await toOwn('8455550301', 'Yes'); assert.match(got[0].message, /2\/2\) Which Shabbos/);
+db.prepare('UPDATE forms SET notify = 1 WHERE id = ?').run(fid);
 got = await toOwn('8455550301', 'Parshas Bo'); assert.match(got[0].message, /Got it\./);
+assert.equal(world.emails.at(-1).subject, 'New answers: Kiddush'); assert.match(world.emails.at(-1).htmlContent, /Which Shabbos\?: Parshas Bo/);
+db.prepare('UPDATE forms SET notify = 0 WHERE id = ?').run(fid);
 assert.equal(await have(), c0 - 6);
 let res = await api('/forms/results?id=' + fid, null, token);
 assert.deepEqual(res.runs[0].answers, ['Yes', 'Parshas Bo']); assert.equal(res.runs[0].status, 'done');
@@ -346,6 +349,8 @@ assert.match(askText({}, cleanQuestions([{ q: 'Pick', type: 'choice', options: [
 // a wrong answer is asked again
 db.prepare('UPDATE accounts SET own_number = ?, num_status = ?, num_until = ?, num_agreed = 1, purchased_credits = 200, stripe_customer = ? WHERE id = ?').run('8455550777', 'active', Date.now() + 9e8, 'cus_1', aid);
 db.prepare('DELETE FROM inbound').run(); db.prepare('DELETE FROM attempts').run(); db.prepare('DELETE FROM optouts').run();
+const nid = (await api('/forms/save', { name: 'Notify', keyword: 'notify', notify: true, questions: ['Where to?'] }, token)).id;
+assert.equal((await api('/forms', null, token)).forms.find((f) => f.id === nid).notify, 1);
 await api('/forms/save', { name: 'Typed', keyword: 'typed', questions: [{ q: 'Email?', type: 'email' }, { q: 'Extra?', type: 'short' }] }, token);
 got = await toOwn('8455550400', 'typed'); assert.match(got[0].message, /Email\?/);
 got = await toOwn('8455550400', 'nope'); assert.match(got[0].message, /not an email/);
