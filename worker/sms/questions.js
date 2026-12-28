@@ -1,7 +1,7 @@
 // Question types for forms by text: how each is asked, and what counts as an answer.
 import { fail, oneLine, clean, phone10 } from './lib.js';
 
-export const TYPES = ['short', 'paragraph', 'name', 'email', 'phone', 'digits', 'number', 'choice', 'checkboxes', 'yesno', 'scale', 'date', 'time', 'url', 'photo'];
+export const TYPES = ['short', 'paragraph', 'name', 'email', 'phone', 'digits', 'number', 'choice', 'yesno', 'scale', 'date', 'time', 'url'];
 const num = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
 
 // Questions saved before there were types are plain strings.
@@ -13,12 +13,12 @@ export function cleanQuestions(list) {
     const type = TYPES.includes(q.type) ? q.type : 'short';
     const r = { q: oneLine(q.q, 200), type };
     if (!r.q) return null;
-    if (type === 'choice' || type === 'checkboxes') {
+    if (type === 'choice') {
       r.options = (Array.isArray(q.options) ? q.options : []).map((o) => oneLine(o, 60)).filter(Boolean);
       if (r.options.length < 2 || r.options.length > 10) throw fail(`“${r.q}” needs 2 to 10 choices.`);
       if (q.other) r.other = true;
     }
-    if (['short', 'paragraph', 'digits', 'number', 'checkboxes'].includes(type)) {
+    if (['short', 'paragraph', 'digits', 'number'].includes(type)) {
       if (num(q.min) != null) r.min = num(q.min);
       if (num(q.max) != null) r.max = num(q.max);
       if (r.min != null && r.max != null && r.min > r.max) throw fail(`In “${r.q}” the smallest is more than the largest.`);
@@ -39,7 +39,7 @@ export function cleanQuestions(list) {
   return out;
 }
 
-const HINT = { choice: 'Reply with the number.', checkboxes: 'Reply with the numbers, like 1,3.', yesno: 'Reply YES or NO.', date: 'Reply with a date, like 4/15/2027.', time: 'Reply with a time, like 8:30 PM.', photo: 'Reply with a picture.', email: 'Reply with an email address.', phone: 'Reply with a phone number.', digits: 'Reply with numbers only.' };
+const HINT = { choice: 'Reply with the number.', yesno: 'Reply YES or NO.', date: 'Reply with a date, like 4/15/2027.', time: 'Reply with a time, like 8:30 PM.', email: 'Reply with an email address.', phone: 'Reply with a phone number.', digits: 'Reply with numbers only.' };
 
 // One question as it is texted.
 export function askText(form, list, i) {
@@ -55,9 +55,8 @@ export function askText(form, list, i) {
 const range = (n, q, unit) => (q.min != null && n < q.min ? `Please send at least ${q.min}${unit}.` : q.max != null && n > q.max ? `Please send no more than ${q.max}${unit}.` : '');
 
 // Returns { value } for a good answer, or { error } saying what to send instead.
-export function checkAnswer(q, body, media) {
+export function checkAnswer(q, body) {
   const text = clean(body, 1000), bad = (m) => ({ error: q.error || m });
-  if (q.type === 'photo') return media ? { value: media } : bad('Please reply with a picture.');
   if (!text) return bad('Please reply with a text message.');
   const words = text.split(/\s+/).filter(Boolean);
   const ok = (value, problem) => (problem ? bad(problem) : { value });
@@ -73,14 +72,9 @@ export function checkAnswer(q, body, media) {
       return ok(t, range(n, q, ''));
     }
     case 'yesno': return /^(yes|y|כן)[.!]?$/i.test(text) ? { value: 'Yes' } : /^(no|n|לא)[.!]?$/i.test(text) ? { value: 'No' } : bad('Please reply YES or NO.');
-    case 'choice': case 'checkboxes': {
-      const find = (v) => (/^\d+$/.test(v) ? q.options[Number(v) - 1] : q.options.find((o) => o.toLowerCase() === v.toLowerCase()));
-      const whole = find(text);
-      if (q.type === 'choice') return whole ? { value: whole } : q.other && !/^\d+$/.test(text) ? { value: text } : bad('Please reply with one of the numbers.');
-      const parts = whole ? [text] : text.split(/^[\d\s,;]+$/.test(text) ? /[\s,;]+/ : /\s*[,;]\s*/).filter(Boolean);
-      const picked = [...new Set(parts.map((v) => find(v) || (q.other && !/^\d+$/.test(v) ? v : null)))];
-      if (!picked.length || picked.includes(null)) return bad('Please reply with numbers from the list, like 1,3.');
-      return ok(picked.join(', '), range(picked.length, q, ' choices'));
+    case 'choice': {
+      const found = /^\d+$/.test(text) ? q.options[Number(text) - 1] : q.options.find((o) => o.toLowerCase() === text.toLowerCase());
+      return found ? { value: found } : q.other && !/^\d+$/.test(text) ? { value: text } : bad('Please reply with one of the numbers.');
     }
     case 'scale': { const n = Number(text); return Number.isInteger(n) && n >= q.min && n <= q.max ? { value: text } : bad(`Please reply with a number from ${q.min} to ${q.max}.`); }
     case 'date': {

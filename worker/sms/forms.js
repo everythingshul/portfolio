@@ -48,7 +48,7 @@ export async function handleForm(env, a, { from, body, media, words }) {
   let status = 'open', step = r.step, tries = r.tries, text, took = false;
   if (word === 'EXIT') { status = 'stopped'; text = 'Okay, the form is closed.'; }
   else {
-    const got = checkAnswer(q, body, media);
+    const got = checkAnswer(q, body);
     if (!got.error) { answers.push(got.value); took = true; }
     else if (++tries >= 5) { status = 'stopped'; text = 'The form is closed. You can start it again.'; }
     else text = `${got.error} (EXIT to leave)`;

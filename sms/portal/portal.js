@@ -204,13 +204,13 @@
 
   /* ---------- the form builder ---------- */
   const QTYPES = [['short', 'Short answer'], ['paragraph', 'Paragraph'], ['name', 'Full name (first and last)'], ['email', 'Email address'], ['phone', 'Phone number'], ['digits', 'Digits only'], ['number', 'Number'],
-    ['choice', 'Multiple choice (pick one)'], ['checkboxes', 'Checkboxes (pick several)'], ['yesno', 'Yes or no'], ['scale', 'Linear scale or rating'], ['date', 'Date'], ['time', 'Time'], ['url', 'Web address'], ['photo', 'Picture upload']];
+    ['choice', 'Multiple choice (pick one)'], ['yesno', 'Yes or no'], ['scale', 'Linear scale or rating'], ['date', 'Date'], ['time', 'Time'], ['url', 'Web address']];
   function formEditor(f) {
     const list = f ? f.questions.map((q) => ({ ...q })) : [{ q: '', type: 'short' }];
     const input = (i, k, label, value, extra = '') => `<label>${label}<input data-q="${i}" data-k="${k}" value="${esc(value ?? '')}" ${extra} /></label>`;
     const tick = (i, k, label, on_) => `<label class="check"><input type="checkbox" data-q="${i}" data-k="${k}"${on_ ? ' checked' : ''} /><span>${label}</span></label>`;
     const limits = (i, q, what) => `<div class="two">${input(i, 'min', `Smallest ${what}`, q.min, 'type="number"')}${input(i, 'max', `Largest ${what}`, q.max, 'type="number"')}</div>`;
-    const extras = (q, i) => (q.type === 'choice' || q.type === 'checkboxes' ? `<label>Choices, one per line (2 to 10)<textarea data-q="${i}" data-k="options" rows="3" dir="auto">${esc((q.options || []).join('\n'))}</textarea></label>${tick(i, 'other', 'Let them type their own answer', q.other)}${q.type === 'checkboxes' ? limits(i, q, 'number of picks') : ''}`
+    const extras = (q, i) => (q.type === 'choice' ? `<label>Choices, one per line (2 to 10)<textarea data-q="${i}" data-k="options" rows="3" dir="auto">${esc((q.options || []).join('\n'))}</textarea></label>${tick(i, 'other', 'Let them type their own answer', q.other)}`
       : q.type === 'short' ? `${input(i, 'words', 'At least this many words (optional)', q.words, 'type="number" min="1" max="20"')}${input(i, 'contains', 'Must include this text (optional)', q.contains, 'maxlength="40" dir="auto"')}${limits(i, q, 'length')}`
       : q.type === 'paragraph' ? limits(i, q, 'length') : q.type === 'digits' ? limits(i, q, 'number of digits')
       : q.type === 'number' ? `${limits(i, q, 'value')}${tick(i, 'whole', 'Whole numbers only', q.whole)}`
@@ -626,7 +626,7 @@
         const label = { open: 'Still answering', done: 'Finished', stopped: 'Not finished' };
         const head = ['When', 'Who', ...d.form.questions.map(esc), 'Status'];
         frame('forms', `${title(esc(d.form.name), `${plural(d.runs.length, 'person', 'people')}`, `<a class="btn-line" href="#forms">Back</a>${d.runs.length ? '<button class="btn" id="xlsx">Download Excel</button>' : ''}`)}
-          <div class="panel flush">${table(head, d.runs.map((r) => `<tr><td class="nowrap">${date(r.started)}</td><td dir="auto">${esc(r.name || '')}<br><span class="nowrap">${fmt(r.phone)}</span></td>${d.form.questions.map((q, i) => `<td dir="auto">${/^https:\/\//.test(r.answers[i] || '') ? `<a href="${esc(r.answers[i])}" target="_blank" rel="noopener">Picture</a>` : esc(r.answers[i] ?? '')}</td>`).join('')}<td>${label[r.status]}</td></tr>`), 'Nobody has answered yet.')}</div>`);
+          <div class="panel flush">${table(head, d.runs.map((r) => `<tr><td class="nowrap">${date(r.started)}</td><td dir="auto">${esc(r.name || '')}<br><span class="nowrap">${fmt(r.phone)}</span></td>${d.form.questions.map((q, i) => `<td dir="auto">${esc(r.answers[i] ?? '')}</td>`).join('')}<td>${label[r.status]}</td></tr>`), 'Nobody has answered yet.')}</div>`);
         if ($('#xlsx')) on('#xlsx', 'click', async () => {
           const rows = [['When', 'Name', 'Phone', ...d.form.questions, 'Status'], ...d.runs.map((r) => [date(r.started), r.name, fmt(r.phone), ...d.form.questions.map((q, i) => r.answers[i]), label[r.status]])];
           window.ESXlsx.save(rows, d.form.name);

@@ -336,13 +336,11 @@ is('digits', [['1234', '1234']], ['12a', '1.5', '12'], { min: 3 });
 is('number', [['$1,200', '1200']], ['abc', '2.5', '5000'], { whole: true, max: 2000 });
 is('yesno', [['yes', 'Yes'], ['לא', 'No']], ['maybe']);
 is('choice', [['2', 'B'], ['a', 'A']], ['3', 'z'], { options: ['A', 'B'] });
-is('checkboxes', [['1,3', 'A, C'], ['1 2', 'A, B']], ['1,9', '1,2,3'], { options: ['A', 'B', 'C'], max: 2 });
 is('scale', [['5', '5']], ['6', '0']);
 is('date', [['4/15/2027', '4/15/2027']], ['2/30/2027', 'tomorrow']);
 is('time', [['8:30pm', '8:30 PM'], ['20:15', '20:15']], ['25:00', '8']);
 is('url', [['example.com/a', 'example.com/a']], ['not a link']);
 is('short', [['one two', 'one two']], ['one'], { words: 2 });
-assert.equal(one_({ q: 'q', type: 'photo' }, '', 'https://x/y.jpg'), 'https://x/y.jpg');
 assert.match(askText({}, cleanQuestions([{ q: 'Pick', type: 'choice', options: ['A', 'B'] }]), 0), /1\) A\n2\) B\nReply with the number\. Reply EXIT/);
 
 // a wrong answer is asked again

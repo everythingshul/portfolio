@@ -67,7 +67,7 @@ LANDING = '''<header class="sms-hero">
 
 <section class="band" id="forms"><div class="container">
   <h2>Forms by text</h2>
-  <p>With your own number, ask questions one at a time and collect the answers: RSVPs, sponsorship requests, registrations. Offer choices, or require an email, phone number, full name, date and more. People start a form by texting your keyword, or you send it to them. Every question and answer uses credits.</p>
+  <p>With your own number, ask questions one at a time and collect the answers: RSVPs, sponsorship requests, registrations. Offer numbered choices, or require an email, phone number, full name, date and more. People start a form by texting your keyword, or you send it to them. Every question and answer uses credits.</p>
   <div class="actions"><a class="btn-line" href="portal/#forms">Set up a form</a></div>
 </div></section>
 
