@@ -1,6 +1,6 @@
 // Owner-only (Bearer ADMIN_TOKEN): pricing, packages, accounts, and the only view of incoming texts.
 import { fail, id, clean, oneLine, phone10, all, first, run, stmt, settings, DEFAULTS } from './lib.js';
-import { numberCharge } from './billing.js';
+import { numberCharge, numberDeclined } from './billing.js';
 
 const int = (v, min, max, label) => { const n = Math.round(Number(v)); if (!Number.isFinite(n) || n < min || n > max) throw fail(`Check the ${label}.`); return n; };
 
@@ -53,8 +53,15 @@ export async function adminRoutes(env, method, path, url, b) {
       if (!a.own_number) throw fail('Add their number first.');
       if (!a.num_agreed) throw fail('They have not agreed to the charge yet. Ask them to press Request on their Account page.');
       if ((a.num_status === 'active' || a.num_status === 'canceling') && a.num_until > Date.now()) throw fail('Already paid for this month.');
-      const r = await numberCharge(env, a);
-      if (!r.paid) throw fail('The charge is still processing.', 402);
+      if (a.num_status === 'retry' || a.num_status === 'past_due') throw fail('A retry is already on its way.');
+      try {
+        const r = await numberCharge(env, a);
+        if (!r.paid) return { ok: true, note: 'The charge is still processing.' };
+      } catch (e) {
+        if (e.status !== 402) throw e;
+        await numberDeclined(env, a, e.message);
+        return { ok: true, note: `Declined: ${e.message} It is tried once more in 5 minutes. If that fails, the number stays off and they get an email.` };
+      }
     }
     if (b.status) await run(env, 'UPDATE accounts SET status = ? WHERE id = ?', b.status === 'suspended' ? 'suspended' : 'active', a.id);
     if (b.status === 'suspended') await env.DB.batch([

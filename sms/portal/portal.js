@@ -202,6 +202,55 @@
     draft.to = draft.numbers.size && !draft.groups.size ? 'people' : 'groups';
   }
 
+  /* ---------- the form builder ---------- */
+  const QTYPES = [['short', 'Short answer'], ['paragraph', 'Paragraph'], ['name', 'Full name (first and last)'], ['email', 'Email address'], ['phone', 'Phone number'], ['digits', 'Digits only'], ['number', 'Number'],
+    ['choice', 'Multiple choice (pick one)'], ['checkboxes', 'Checkboxes (pick several)'], ['yesno', 'Yes or no'], ['scale', 'Linear scale or rating'], ['date', 'Date'], ['time', 'Time'], ['url', 'Web address'], ['photo', 'Picture upload']];
+  function formEditor(f) {
+    const list = f ? f.questions.map((q) => ({ ...q })) : [{ q: '', type: 'short', required: true }];
+    const input = (i, k, label, value, extra = '') => `<label>${label}<input data-q="${i}" data-k="${k}" value="${esc(value ?? '')}" ${extra} /></label>`;
+    const tick = (i, k, label, on_) => `<label class="check"><input type="checkbox" data-q="${i}" data-k="${k}"${on_ ? ' checked' : ''} /><span>${label}</span></label>`;
+    const limits = (i, q, what) => `<div class="two">${input(i, 'min', `Smallest ${what}`, q.min, 'type="number"')}${input(i, 'max', `Largest ${what}`, q.max, 'type="number"')}</div>`;
+    const extras = (q, i) => (q.type === 'choice' || q.type === 'checkboxes' ? `<label>Choices, one per line (2 to 10)<textarea data-q="${i}" data-k="options" rows="3" dir="auto">${esc((q.options || []).join('\n'))}</textarea></label>${tick(i, 'other', 'Let them type their own answer', q.other)}${q.type === 'checkboxes' ? limits(i, q, 'number of picks') : ''}`
+      : q.type === 'short' ? `${input(i, 'words', 'At least this many words (optional)', q.words, 'type="number" min="1" max="20"')}${input(i, 'contains', 'Must include this text (optional)', q.contains, 'maxlength="40" dir="auto"')}${limits(i, q, 'length')}`
+      : q.type === 'paragraph' ? limits(i, q, 'length') : q.type === 'digits' ? limits(i, q, 'number of digits')
+      : q.type === 'number' ? `${limits(i, q, 'value')}${tick(i, 'whole', 'Whole numbers only', q.whole)}`
+      : q.type === 'scale' ? `<div class="two"><label>From<select data-q="${i}" data-k="min"><option value="1">1</option><option value="0"${q.min === 0 ? ' selected' : ''}>0</option></select></label><label>To<select data-q="${i}" data-k="max">${[2, 3, 4, 5, 6, 7, 8, 9, 10].map((v) => `<option${(q.max ?? 5) === v ? ' selected' : ''}>${v}</option>`).join('')}</select></label></div><div class="two">${input(i, 'low', 'Low end means (optional)', q.low, 'maxlength="30" dir="auto"')}${input(i, 'high', 'High end means (optional)', q.high, 'maxlength="30" dir="auto"')}</div>` : '');
+    const card = (q, i) => `<fieldset class="qcard"><legend>Question ${i + 1}</legend>
+      ${input(i, 'q', 'Question', q.q, 'maxlength="200" dir="auto"')}
+      <label>Answer type<select data-q="${i}" data-k="type">${QTYPES.map(([v, l]) => `<option value="${v}"${q.type === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${extras(q, i)}
+      ${input(i, 'error', 'Reply if the answer is not accepted (optional)', q.error, 'maxlength="120" dir="auto"')}
+      ${tick(i, 'required', 'Required', q.required !== false)}
+      <div class="actions">${i > 0 ? `<button type="button" class="btn-ghost sm" data-up="${i}">Move up</button>` : ''}${list.length > 1 ? `<button type="button" class="btn-ghost sm danger" data-rmq="${i}">Remove</button>` : ''}</div></fieldset>`;
+    const done = dialog({ title: f ? 'Edit form' : 'New form', ok: f ? 'Save' : 'Create form',
+      submit: (v) => call('/forms/save', { id: f?.id, name: v.name, keyword: v.keyword, intro: v.intro, done_msg: v.done_msg, questions: list.map((q) => ({ ...q, options: (q.options || []).filter((o) => o.trim()) })) }),
+      body: field('name', 'Form name (only you see it)', 'text', `required maxlength="60" dir="auto" value="${esc(f?.name || '')}"`) +
+        field('keyword', 'Keyword people text to start it (optional)', 'text', `maxlength="20" value="${esc(f?.keyword || '')}" style="text-transform:uppercase"`) +
+        field('intro', 'Opening words (optional)', 'text', `maxlength="160" dir="auto" value="${esc(f?.intro || '')}"`) +
+        '<div id="qs"></div><button type="button" class="btn-line sm" id="addq">Add a question</button>' +
+        field('done_msg', 'Thank-you message (optional)', 'text', `maxlength="160" dir="auto" value="${esc(f?.done_msg || '')}"`) });
+    const box = [...document.querySelectorAll('dialog')].at(-1), qs = box.querySelector('#qs');
+    box.classList.add('builder');
+    const draw = () => { qs.innerHTML = list.map(card).join(''); box.querySelector('#addq').hidden = list.length >= 10; };
+    qs.addEventListener('input', (e) => {
+      const el = e.target, q = list[el.dataset.q], k = el.dataset.k;
+      if (!q) return;
+      q[k] = el.type === 'checkbox' ? el.checked : k === 'options' ? el.value.split('\n') : k === 'min' || k === 'max' ? (el.value === '' ? null : Number(el.value)) : el.value;
+      // A different type starts with its own settings.
+      if (k === 'type') { list[el.dataset.q] = { q: q.q, type: q.type, required: q.required, error: q.error }; draw(); }
+    });
+    box.addEventListener('click', (e) => {
+      const up = e.target.closest('[data-up]'), rm = e.target.closest('[data-rmq]');
+      if (up) { const i = Number(up.dataset.up); [list[i - 1], list[i]] = [list[i], list[i - 1]]; }
+      else if (rm) list.splice(Number(rm.dataset.rmq), 1);
+      else if (e.target.closest('#addq')) list.push({ q: '', type: 'short', required: true });
+      else return;
+      draw();
+    });
+    draw();
+    return done;
+  }
+
   const views = {
     async send() {
       const n = seq, { groups } = await call('/groups');
@@ -578,7 +627,7 @@
         const label = { open: 'Still answering', done: 'Finished', stopped: 'Not finished' };
         const head = ['When', 'Who', ...d.form.questions.map(esc), 'Status'];
         frame('forms', `${title(esc(d.form.name), `${plural(d.runs.length, 'person', 'people')}`, `<a class="btn-line" href="#forms">Back</a>${d.runs.length ? '<button class="btn" id="csv">Download</button>' : ''}`)}
-          <div class="panel flush">${table(head, d.runs.map((r) => `<tr><td class="nowrap">${date(r.started)}</td><td dir="auto">${esc(r.name || '')}<br><span class="nowrap">${fmt(r.phone)}</span></td>${d.form.questions.map((q, i) => `<td dir="auto">${esc(r.answers[i] ?? '')}</td>`).join('')}<td>${label[r.status]}</td></tr>`), 'Nobody has answered yet.')}</div>`);
+          <div class="panel flush">${table(head, d.runs.map((r) => `<tr><td class="nowrap">${date(r.started)}</td><td dir="auto">${esc(r.name || '')}<br><span class="nowrap">${fmt(r.phone)}</span></td>${d.form.questions.map((q, i) => `<td dir="auto">${/^https:\/\//.test(r.answers[i] || '') ? `<a href="${esc(r.answers[i])}" target="_blank" rel="noopener">Picture</a>` : esc(r.answers[i] ?? '')}</td>`).join('')}<td>${label[r.status]}</td></tr>`), 'Nobody has answered yet.')}</div>`);
         if ($('#csv')) on('#csv', 'click', async () => {
           // A leading = + - @ would run as a formula in a spreadsheet.
           const cell = (v) => `"${String(v ?? '').replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`;
@@ -596,21 +645,12 @@
         ${me.account.num_agreed ? '<p class="fine">We have your request and will set it up. We will be in touch by email.</p>' : '<div class="row"><button class="btn" id="getnumber">Get your own number</button></div>'}</section>`;
       frame('forms', `${title('Forms', 'Ask questions by text, one at a time, and collect the answers.', `<button class="btn" id="new">${icon('plus')}New form</button>`)}
         ${upgrade}
-        <p class="fine">Every text in a form uses credits: each question you send and each answer that comes back.</p>
-        ${forms.length ? `<div class="cards">${forms.map((f) => `<article class="panel card"><h2 dir="auto">${esc(f.name)}</h2><p class="count"><b>${num(f.answered)}</b> answered · ${plural(JSON.parse(f.questions).length, 'question')}</p>
+        <p class="fine">Every text in a form uses credits: each question you send and each answer that comes back. Do not ask for health, card, bank or Social Security information: this service is not HIPAA compliant.</p>
+        ${forms.length ? `<div class="cards">${forms.map((f) => `<article class="panel card"><h2 dir="auto">${esc(f.name)}</h2><p class="count"><b>${num(f.answered)}</b> answered · ${plural(f.questions.length, 'question')}</p>
           <p class="join${f.keyword && own ? '' : ' none'}">${f.keyword ? (own ? `Text <b>${esc(f.keyword)}</b> to ${fmt(own)}` : `Keyword <b>${esc(f.keyword)}</b> works once you have your own number`) : 'No keyword'}</p>
           <div class="actions"><button class="btn sm" data-sendform="${f.id}"${own ? '' : ' disabled'}>Send</button><a class="btn-line sm" href="#forms?id=${f.id}">Answers</a><button class="btn-line sm" data-edit="${f.id}">Edit</button><button class="btn-ghost sm danger" data-del="${f.id}">Delete</button></div></article>`).join('')}</div>`
           : empty('No forms yet', 'For example: RSVPs, kiddush sponsorship requests or a registration.')}`);
-      const edit = async (f) => {
-        const saved = await dialog({ title: f ? 'Edit form' : 'New form', ok: f ? 'Save' : 'Create form',
-          submit: (v) => call('/forms/save', { ...v, id: f?.id, questions: v.questions.split('\n') }),
-          body: field('name', 'Form name (only you see it)', 'text', `required maxlength="60" dir="auto" value="${esc(f?.name || '')}"`) +
-            field('keyword', 'Keyword people text to start it (optional)', 'text', `maxlength="20" value="${esc(f?.keyword || '')}" style="text-transform:uppercase"`) +
-            field('intro', 'Opening words (optional)', 'text', `maxlength="160" dir="auto" value="${esc(f?.intro || '')}"`) +
-            `<label for="f-q">Questions, one per line (up to 10)</label><textarea id="f-q" name="questions" rows="5" dir="auto" required>${esc(f ? JSON.parse(f.questions).join('\n') : '')}</textarea>` +
-            field('done_msg', 'Thank-you message (optional)', 'text', `maxlength="160" dir="auto" value="${esc(f?.done_msg || '')}"`) });
-        if (saved) { toast('Saved.'); route(); }
-      };
+      const edit = async (f) => { if (await formEditor(f)) { toast('Saved.'); route(); } };
       on('#new', 'click', () => edit());
       on('#getnumber', 'click', askNumber);
       on('[data-edit]', 'click', (b) => edit(forms.find((f) => f.id === b.dataset.edit)));
@@ -627,8 +667,7 @@
             const to = { groups: groups.filter((g) => v[`g_${g.id}`]).map((g) => g.id), numbers: v.numbers.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean) };
             const bad = to.numbers.filter((x) => !phone10(x));
             if (bad.length) throw new Error(`Not a US or Canada number: ${bad[0]}`);
-            const q = JSON.parse(f.questions), first = `${f.intro ? f.intro + ' ' : ''}1/${q.length}) ${q[0]} Reply EXIT to leave.`;
-            const c = await call('/compose', { ...to, body: first });
+            const c = await call('/compose', { ...to, body: f.first });
             if (!c.recipients) throw new Error('Choose a group with people in it, or add a number.');
             if (to.numbers.length && !v.consent) throw new Error('Please tick that the numbers you typed agreed to get your texts.');
             picked = { ...to, consent: !!v.consent, people: c.recipients, total: c.total };

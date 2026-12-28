@@ -290,7 +290,7 @@ const toOwn = async (from, text) => { world.texts.length = 0; const raw = JSON.s
 const have = async () => creditsNow();
 let c0 = await have();
 got = await toOwn('8455550301', 'Kiddush');
-assert.match(got[0].message, /^Shul A: 1\/2\) Your name\? Reply EXIT/); assert.equal(got[0].dedicatedNumber, '18455550777');
+assert.match(got[0].message, /^Shul A: 1\/2\) Your name\?\nReply EXIT/); assert.equal(got[0].dedicatedNumber, '18455550777');
 assert.equal(await have(), c0 - 2);
 got = await toOwn('8455550301', 'Yes'); assert.match(got[0].message, /2\/2\) Which Shabbos/);
 got = await toOwn('8455550301', 'Parshas Bo'); assert.match(got[0].message, /Got it\./);
@@ -323,5 +323,50 @@ n0 = world.charges.length; let r0 = await numberDue();
 assert.equal(world.charges.length, n0 + 1); assert.equal(r0.num_status, 'active'); assert.ok(r0.num_until > Date.now() + 25 * 864e5);
 await api('/number/cancel', {}, token); r0 = await numberDue(); assert.equal(r0.num_status, null); assert.equal(world.charges.length, n0 + 1);
 assert.equal((await api('/me', null, token)).account.own_number, '');
+
+
+// question types and their checks
+const { cleanQuestions, checkAnswer, askText } = await import('../worker/sms/questions.js');
+const one_ = (q, v, m) => { const r = checkAnswer(cleanQuestions([q])[0], v, m); return r.error ? null : r.value; };
+const is = (type, good, bad, extra = {}) => { for (const [v, out] of good) assert.equal(one_({ q: 'q', type, ...extra }, v), out, `${type} ${v}`); for (const v of bad) assert.equal(one_({ q: 'q', type, ...extra }, v), null, `${type} should refuse ${v}`); };
+is('name', [['Moshe Klein', 'Moshe Klein'], ['משה קליין', 'משה קליין']], ['Moshe', '12 34']);
+is('email', [['a@b.co', 'a@b.co']], ['a@b', 'hello']);
+is('phone', [['(845) 555-0100', '8455550100']], ['555', 'call me']);
+is('digits', [['1234', '1234']], ['12a', '1.5', '12'], { min: 3 });
+is('number', [['$1,200', '1200']], ['abc', '2.5', '5000'], { whole: true, max: 2000 });
+is('yesno', [['yes', 'Yes'], ['לא', 'No']], ['maybe']);
+is('choice', [['2', 'B'], ['a', 'A']], ['3', 'z'], { options: ['A', 'B'] });
+is('checkboxes', [['1,3', 'A, C'], ['1 2', 'A, B']], ['1,9', '1,2,3'], { options: ['A', 'B', 'C'], max: 2 });
+is('scale', [['5', '5']], ['6', '0']);
+is('date', [['4/15/2027', '4/15/2027']], ['2/30/2027', 'tomorrow']);
+is('time', [['8:30pm', '8:30 PM'], ['20:15', '20:15']], ['25:00', '8']);
+is('url', [['example.com/a', 'example.com/a']], ['not a link']);
+is('short', [['one two', 'one two']], ['one'], { words: 2 });
+assert.equal(one_({ q: 'q', type: 'photo' }, '', 'https://x/y.jpg'), 'https://x/y.jpg');
+assert.match(askText({}, cleanQuestions([{ q: 'Pick', type: 'choice', options: ['A', 'B'], required: false }]), 0), /1\) A\n2\) B\nReply with the number\. Or SKIP\./);
+
+// a wrong answer is asked again; an optional one can be skipped
+db.prepare('UPDATE accounts SET own_number = ?, num_status = ?, num_until = ?, num_agreed = 1, purchased_credits = 200, stripe_customer = ? WHERE id = ?').run('8455550777', 'active', Date.now() + 9e8, 'cus_1', aid);
+db.prepare('DELETE FROM inbound').run(); db.prepare('DELETE FROM attempts').run(); db.prepare('DELETE FROM optouts').run();
+await api('/forms/save', { name: 'Typed', keyword: 'typed', questions: [{ q: 'Email?', type: 'email' }, { q: 'Extra?', type: 'short', required: false }] }, token);
+got = await toOwn('8455550400', 'typed'); assert.match(got[0].message, /Email\?/);
+got = await toOwn('8455550400', 'nope'); assert.match(got[0].message, /not an email/);
+got = await toOwn('8455550400', 'a@b.com'); assert.match(got[0].message, /Extra\?[\s\S]*SKIP/);
+got = await toOwn('8455550400', 'skip'); assert.match(got[0].message, /Thank you/);
+
+// a declined number charge: once more five minutes later, then the number stops with one email
+const acctRow = () => db.prepare('SELECT * FROM accounts WHERE id = ?').get(aid);
+const later5 = async () => { db.prepare('UPDATE accounts SET num_retry = ? WHERE id = ? AND num_retry > 0').run(Date.now() - 1, aid); db.prepare('UPDATE payments SET created = created - 4e6').run(); await t.drain(); };
+world.decline = true;
+let row1 = await numberDue();
+assert.equal(row1.num_status, 'past_due'); assert.ok(row1.num_retry > Date.now() + 2e5 && row1.num_retry < Date.now() + 31e4);
+const mails = () => world.emails.filter((e) => /number has stopped/.test(e.subject)).length, m0 = mails();
+assert.equal(m0, 0);
+await later5(); assert.equal(acctRow().num_status, null); assert.equal(mails(), m0 + 1);
+// the first charge, clicked by the owner, works the same way
+let out = await admin({ number_charge: true }); assert.match(out.note, /Declined/); assert.equal(acctRow().num_status, 'retry');
+await admin({ number_charge: true }, 400);
+await later5(); assert.equal(acctRow().num_status, null); assert.equal(mails(), m0 + 2);
+await admin({ number_charge: true }); world.decline = false; await later5(); assert.equal(acctRow().num_status, 'active');
 
 console.log('All texting tests passed.');

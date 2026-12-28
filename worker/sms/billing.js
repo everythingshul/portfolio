@@ -275,20 +275,37 @@ export async function billingJobs(env) {
 
 // An own number renews every month, after the owner's first charge (admin.js).
 export const numberCharge = (env, a) => charge(env, a, { kind: 'number', amount: NUMBER_CENTS, offSession: true, description: `Your own texting number (${a.own_number.replace(/^(\d{3})(\d{3})/, '$1-$2-')}), one month` });
+const RETRY = 3e5;   // a declined charge for a number is tried once more five minutes later
 async function renewNumber(env, now) {
   const a = await first(env, `SELECT * FROM accounts a WHERE num_status IS NOT NULL AND num_until <= ? AND num_retry <= ?
     AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.account_id = a.id AND p.kind = 'number' AND p.status = 'pending') LIMIT 1`, now, now);
   if (!a) return false;
-  if (a.num_status === 'canceling' || a.status !== 'active' || !a.own_number) { await run(env, 'UPDATE accounts SET num_status = NULL WHERE id = ?', a.id); return true; }
-  await run(env, 'UPDATE accounts SET num_retry = ? WHERE id = ?', now + 864e5, a.id);
+  if (a.num_status === 'canceling' || a.status !== 'active' || !a.own_number) { await run(env, 'UPDATE accounts SET num_status = NULL, num_fails = 0, num_retry = 0 WHERE id = ?', a.id); return true; }
+  await run(env, 'UPDATE accounts SET num_retry = ? WHERE id = ?', now + RETRY, a.id);
   try { await numberCharge(env, a); }
   catch (e) {
-    if (e.status !== 402) { console.error('number renewal', e.message); return true; }
-    const fails = a.num_fails + 1, ended = fails >= 4;
-    await run(env, 'UPDATE accounts SET num_fails = ?, num_status = ? WHERE id = ?', fails, ended ? null : 'past_due', a.id);
-    const why = ended ? 'Your own number and your forms have stopped. Your messages now go from our shared number.' : 'We will try again tomorrow. Please update your card.';
-    await email(env, a.email, ended ? 'Your own number has stopped' : 'We could not charge your card for your number', [e.message, why], { label: 'Update card', url: `${env.SITE_URL}/sms/portal/#billing` });
-    if (ended) await email(env, env.ADMIN_EMAIL, `Number payment failed: ${a.org}`, [`${a.org}'s own number (${a.own_number}) stopped after four failed charges.`], null, a.email);
+    if (e.status === 402) await numberDeclined(env, a, e.message);
+    else console.error('number renewal', e.message);   // not the card: try again shortly
   }
   return true;
 }
+// First decline: one more try in five minutes. Second: the number stops and they are told.
+export async function numberDeclined(env, a, why) {
+  if (!a.num_fails) {
+    const now = Date.now();
+    await run(env, 'UPDATE accounts SET num_fails = 1, num_status = ?, num_until = ?, num_retry = ? WHERE id = ?',
+      !a.num_status || a.num_status === 'retry' ? 'retry' : 'past_due', a.num_status ? a.num_until : now, now + RETRY, a.id);
+    return false;
+  }
+  await env.DB.batch([
+    stmt(env, 'UPDATE accounts SET num_status = NULL, num_until = NULL, num_fails = 0, num_retry = 0 WHERE id = ?', a.id),
+    stmt(env, `UPDATE form_runs SET status = 'stopped' WHERE account_id = ? AND status = 'open'`, a.id),
+  ]);
+  await email(env, a.email, 'Your own number has stopped', [`We could not charge your card for your number, after two tries. ${why}`,
+    'Your own number and your forms are off. Your messages now go from our shared number. To turn it back on, update your card and reply to this email.'], { label: 'Update card', url: `${env.SITE_URL}/sms/portal/#billing` });
+  await email(env, env.ADMIN_EMAIL, `Number payment failed: ${a.org}`, [`${a.org}'s own number (${a.own_number}) is off after two declined charges. ${why}`, 'Press Charge $4.99 under Accounts when their card is sorted out.'], null, a.email);
+  return true;
+}
+// When the next retry is due, so the queue can wake for it.
+export const nextRetry = async (env) => (await first(env, `SELECT MIN(num_retry) t FROM accounts a WHERE num_status IN ('retry','past_due') AND num_retry > 0
+  AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.account_id = a.id AND p.kind = 'number' AND p.status = 'pending')`))?.t || 0;

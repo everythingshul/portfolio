@@ -8,7 +8,7 @@ import { fail, all, settings, safeEqual, limit } from './lib.js';
 import { authRoutes, session, portalRoutes, TERMS_VERSION } from './portal.js';
 import { adminRoutes } from './admin.js';
 import { tick, webhook } from './send.js';
-import { billingJobs } from './billing.js';
+import { billingJobs, nextRetry } from './billing.js';
 
 export class Sender {
   constructor(ctx, env) { this.ctx = ctx; this.env = env; }
@@ -22,7 +22,7 @@ export class Sender {
     let next = Date.now() + 60000;
     try {
       // Billing runs on its own turn so texts and card calls never share one run's call limit.
-      const due = (await this.ctx.storage.get('billingDue')) || 0;
+      const due = Math.min((await this.ctx.storage.get('billingDue')) || 0, (await nextRetry(this.env)) || Infinity);
       if (due <= Date.now()) {
         await this.ctx.storage.put('billingDue', Date.now() + 36e5);
         if (await billingJobs(this.env)) await this.ctx.storage.put('billingDue', Date.now() + 15000);
@@ -64,7 +64,9 @@ export default {
       if (path.startsWith('/admin/')) {
         const t = (request.headers.get('Authorization') || '').replace('Bearer ', '');
         if (!(env.MAIN ? await env.MAIN.checkAdmin(t) : safeEqual(t, env.ADMIN_TOKEN))) { await limit(env, 'admin:' + ip, 10, 9e5); throw fail('Wrong password.', 401); }
-        return json(await adminRoutes(env, request.method, path, url, body));
+        const done = await adminRoutes(env, request.method, path, url, body);
+        if (path === '/admin/account') ctx.waitUntil(poke(env));   // a card retry may now be waiting
+        return json(done);
       }
       const a = await session(env, request);
       // Everything here that changes something is a POST.

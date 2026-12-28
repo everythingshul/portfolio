@@ -253,3 +253,12 @@ dialog.cal { width: min(560px, calc(100vw - 20px)); max-width: none; padding: 0;
 
 .upgrade { border-color: var(--cyan); }
 .btn:disabled { opacity: 0.5; cursor: default; }
+
+/* the form builder */
+dialog.builder { width: min(560px, calc(100vw - 20px)); }
+.qcard { border: 1px solid var(--line); border-radius: 10px; padding: 4px 12px 12px; margin: 14px 0; min-width: 0; }
+.qcard legend { padding: 0 6px; color: var(--ink-3); font-size: 0.85rem; }
+.qcard label { display: block; margin-top: 10px; }
+.qcard label.check { display: flex; }
+.qcard .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
+.qcard .actions { justify-content: flex-end; margin-top: 8px; }

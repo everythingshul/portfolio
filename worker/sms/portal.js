@@ -5,7 +5,7 @@ import * as bill from './billing.js';
 import { audienceSql, RESERVED } from './send.js';
 import { cleanRule, nextTime } from './repeat.js';
 
-export const TERMS_VERSION = '2026-12-28';
+export const TERMS_VERSION = '2026-12-28.2';
 const ZONE = 'America/New_York';   // Eastern, unless the account chooses another
 const zoneOk = (tz) => { try { return !!new Intl.DateTimeFormat('en-US', { timeZone: tz }) && /^[A-Za-z_]+(\/[A-Za-z_+\-0-9]+)+$/.test(tz); } catch { return false; } };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

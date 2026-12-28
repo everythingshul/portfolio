@@ -2,14 +2,12 @@
 // texting its keyword to that number, or the account sends it to people. Every text, both ways, uses the account's credits.
 import { fail, id, clean, oneLine, all, first, run, stmt, settings, fullText, creditsFor, email, activeNumber, limit } from './lib.js';
 import { reserve } from './billing.js';
+import { parseQuestions, cleanQuestions, askText, checkAnswer } from './questions.js';
 
 const OPEN = 864e5;   // a form waits a day for the next answer
 const STOP = ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT'];
 
-export const question = (f, i) => {
-  const q = JSON.parse(f.questions);
-  return `${i === 0 && f.intro ? f.intro + ' ' : ''}${i + 1}/${q.length}) ${q[i]}${i === 0 ? ' Reply EXIT to leave.' : ''}`;
-};
+export const question = (f, i) => askText(f, parseQuestions(f.questions), i);
 export const openRun = (env, accountId, phone) => first(env, `SELECT * FROM form_runs WHERE account_id = ? AND phone = ? AND status = 'open' AND at > ? ORDER BY at DESC LIMIT 1`, accountId, phone, Date.now() - OPEN);
 
 async function pay(env, a, f, need) {
@@ -46,17 +44,24 @@ export async function handleForm(env, a, { from, body, media, words }) {
   if (!r || word === 'HELP' || word === 'INFO') return null;
   const f = await first(env, 'SELECT * FROM forms WHERE id = ? AND active = 1', r.form_id);
   if (!f) return null;
-  const answers = JSON.parse(r.answers), total = JSON.parse(f.questions).length;
-  let status = 'open', step = r.step, text;
-  if (word === 'EXIT') { status = 'stopped'; text = fullText(a.org, 'Okay, the form is closed.'); }
-  else if (!body) text = fullText(a.org, 'Please answer with a text message.');
+  const answers = JSON.parse(r.answers), list = parseQuestions(f.questions), q = list[r.step];
+  let status = 'open', step = r.step, tries = r.tries, text, took = false;
+  if (word === 'EXIT') { status = 'stopped'; text = 'Okay, the form is closed.'; }
+  else if (word === 'SKIP' && !q.required) { answers.push(''); took = true; }
   else {
-    answers.push(clean(body, 600)); step++;
-    if (step >= total) status = 'done';
-    text = fullText(a.org, step >= total ? f.done_msg || 'Thank you, we got your answers.' : question(f, step));
+    const got = checkAnswer(q, body, media);
+    if (!got.error) { answers.push(got.value); took = true; }
+    else if (++tries >= 5) { status = 'stopped'; text = 'The form is closed. You can start it again.'; }
+    else text = `${got.error}${q.required ? '' : ' Or reply SKIP.'} (EXIT to leave)`;
   }
+  if (took) {
+    step++; tries = 0;
+    if (step >= list.length) status = 'done';
+    text = status === 'done' ? f.done_msg || 'Thank you, we got your answers.' : askText(f, list, step);
+  }
+  text = fullText(a.org, text);
   if (!await pay(env, a, f, creditsFor(s, body || ' ', media) + creditsFor(s, text))) status = 'stopped', text = '';
-  await run(env, 'UPDATE form_runs SET step = ?, answers = ?, status = ?, at = ? WHERE id = ?', step, JSON.stringify(answers), status, Date.now(), r.id);
+  await run(env, 'UPDATE form_runs SET step = ?, tries = ?, answers = ?, status = ?, at = ? WHERE id = ?', step, tries, JSON.stringify(answers), status, Date.now(), r.id);
   if (text) await say(text);
   return status === 'done' ? `finished form ${f.name}` : `form ${f.name}`;
 }
@@ -64,18 +69,19 @@ export async function handleForm(env, a, { from, body, media, words }) {
 /* ---------- the portal ---------- */
 const own = async (env, a, fid) => (await first(env, 'SELECT * FROM forms WHERE id = ? AND account_id = ?', fid || '', a.id)) || Promise.reject(fail('Form not found.', 404));
 
-export const listForms = async (env, a) => ({ forms: await all(env, `SELECT f.id, f.name, f.keyword, f.intro, f.done_msg, f.questions,
-  (SELECT COUNT(*) FROM form_runs r WHERE r.form_id = f.id AND r.answers != '[]') answered FROM forms f WHERE f.account_id = ? ORDER BY f.created DESC`, a.id) });
+export async function listForms(env, a) {
+  const rows = await all(env, `SELECT f.id, f.name, f.keyword, f.intro, f.done_msg, f.questions,
+    (SELECT COUNT(*) FROM form_runs r WHERE r.form_id = f.id AND r.answers != '[]') answered FROM forms f WHERE f.account_id = ? ORDER BY f.created DESC`, a.id);
+  return { forms: rows.map((f) => ({ ...f, first: question(f, 0), questions: parseQuestions(f.questions) })) };
+}
 
 export async function saveForm(env, a, b, reserved) {
   const name = oneLine(b.name, 60), intro = oneLine(b.intro, 160), done = oneLine(b.done_msg, 160);
   const keyword = oneLine(b.keyword, 30).toUpperCase() || null;
-  const questions = (Array.isArray(b.questions) ? b.questions : []).map((q) => oneLine(q, 200)).filter(Boolean);
   if (!name) throw fail('Name the form.');
-  if (!questions.length) throw fail('Write at least one question.');
-  if (questions.length > 10) throw fail('A form can have up to 10 questions.');
+  const questions = cleanQuestions(b.questions);
   if (keyword && !/^[A-Z0-9]{2,20}$/.test(keyword)) throw fail('A keyword is 2 to 20 letters or numbers, no spaces.');
-  if (keyword && [...reserved, 'EXIT'].includes(keyword)) throw fail('That word is reserved. Choose another keyword.');
+  if (keyword && reserved.includes(keyword)) throw fail('That word is reserved. Choose another keyword.');
   if (keyword && await first(env, 'SELECT 1 x FROM groups WHERE account_id = ? AND keyword = ?', a.id, keyword)) throw fail('One of your groups uses that word. Choose another.', 409);
   if (keyword && await first(env, 'SELECT 1 x FROM forms WHERE account_id = ? AND keyword = ? AND id != ?', a.id, keyword, b.id || '')) throw fail('Another of your forms uses that word.', 409);
   if (b.id) {
@@ -100,7 +106,7 @@ export async function deleteForm(env, a, b) {
 
 export async function results(env, a, fid) {
   const f = await own(env, a, fid);
-  return { form: { id: f.id, name: f.name, questions: JSON.parse(f.questions) },
+  return { form: { id: f.id, name: f.name, questions: parseQuestions(f.questions).map((q) => q.q) },
     runs: (await all(env, `SELECT r.phone, r.answers, r.status, r.started, r.at, (SELECT TRIM(COALESCE(c.first,'') || ' ' || COALESCE(c.last,'')) FROM contacts c WHERE c.account_id = r.account_id AND c.phone = r.phone) name
       FROM form_runs r WHERE r.form_id = ? ORDER BY r.started DESC LIMIT 1000`, f.id)).map((r) => ({ ...r, answers: JSON.parse(r.answers), status: r.status === 'open' && r.at < Date.now() - OPEN ? 'stopped' : r.status })) };
 }
