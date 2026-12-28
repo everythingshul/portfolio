@@ -1,5 +1,5 @@
 // The send queue (run by the Durable Object in index.js) and the incoming-text webhook.
-import { id, all, first, run, stmt, settings, phone10, fullText, creditsFor, clean, oneLine, fail, email, safeEqual, hex, activeNumber } from './lib.js';
+import { id, all, first, run, stmt, settings, phone10, fullText, creditsFor, clean, oneLine, fail, email, safeEqual, hex, activeNumber, signed } from './lib.js';
 import { handleForm, openRun } from './forms.js';
 import { reserve, refund } from './billing.js';
 import { handleSender, sentText } from './bytext.js';
@@ -44,7 +44,9 @@ async function start(env, b) {
         stmt(env, `UPDATE form_runs SET status = 'stopped' WHERE account_id = ?1 AND status = 'open' AND phone IN (SELECT phone FROM (${audienceSql}))`, a.id, b.targets),
         stmt(env, `INSERT INTO form_runs (id, form_id, account_id, phone, step, answers, status, started, at) SELECT lower(hex(randomblob(12))), ?3, ?1, phone, 0, '[]', 'open', ?4, ?4 FROM (${audienceSql}) LIMIT ?5`, a.id, b.targets, b.form_id, Date.now(), n),
       ] : []),
-      stmt(env, `INSERT INTO messages (broadcast_id, account_id, phone, body, image_url, sender) SELECT ?3, ?1, phone, ?4, ?5, ?7 FROM (${audienceSql}) LIMIT ?6`, a.id, b.targets, b.id, text, b.image_url, n, sender),
+      stmt(env, `INSERT INTO messages (broadcast_id, account_id, phone, body, image_url, sender) SELECT ?3, ?1, t.phone,
+        CASE WHEN EXISTS (SELECT 1 FROM messages m WHERE m.account_id = ?1 AND m.phone = t.phone AND m.status != 'failed') THEN ?4 ELSE ?8 END, ?5, ?7 FROM (${audienceSql}) t LIMIT ?6`,
+        a.id, b.targets, b.id, text, b.image_url, n, sender, signed(s, text, b.image_url)),
     ]);
   } catch (e) {
     await run(env, `UPDATE broadcasts SET status = 'failed', error = ? WHERE id = ?`, e.message, b.id);
@@ -78,8 +80,10 @@ export async function tick(env) {
   for (const b of await all(env, `SELECT * FROM broadcasts WHERE status = 'scheduled' AND send_at <= ? ORDER BY send_at LIMIT 1`, now)) await start(env, b);
   await run(env, `UPDATE broadcasts SET status = 'failed', error = 'Interrupted. Contact us.' WHERE status = 'preparing' AND send_at < ?`, now - 6e5);
   await run(env, `UPDATE messages SET status = 'failed', error = 'Interrupted' WHERE status = 'sending' AND claimed < ?`, now - 6e5);
-  const batch = await all(env, `UPDATE messages SET status = 'sending', claimed = ?, tries = tries + 1 WHERE id IN (SELECT id FROM messages WHERE status = 'queued' ORDER BY (broadcast_id IS NOT NULL), id LIMIT ?) RETURNING id, phone, body, image_url, tries, sender`, now, PER_RUN);
-  const number = batch.length ? (await settings(env)).sms_number : '';
+  const batch = await all(env, `UPDATE messages SET status = 'sending', claimed = ?, tries = tries + 1 WHERE id IN (SELECT id FROM messages WHERE status = 'queued' ORDER BY (broadcast_id IS NOT NULL), id LIMIT ?) RETURNING id, broadcast_id, phone, body, image_url, tries, sender`, now, PER_RUN);
+  const s = batch.length ? await settings(env) : {}, number = s.sms_number;
+  // Every reply from the shared number carries the link too, where there is room.
+  for (const m of batch) if (!m.broadcast_id && !m.sender) m.body = signed(s, m.body, m.image_url);
   const out = [];
   for (let i = 0; i < batch.length; i += 5) out.push(...await Promise.all(batch.slice(i, i + 5).map(async (m) => ({ m, r: await deliver(env, m, number) }))));
   const sent = out.filter((x) => x.r.ok).map((x) => x.m.id);
@@ -199,6 +203,10 @@ export async function webhook(env, request) {
   const action = !us || recent > most && !STOP.includes(body.trim().toUpperCase()) ? '' : await handleText(env, from, body, oneLine(media, 1000), !!m.isVoiceNote, owner);
   // Replies go out from the number that was texted.
   if (owner) await run(env, 'UPDATE messages SET sender = ? WHERE id > ? AND phone = ? AND broadcast_id IS NULL AND sender IS NULL', owner.own_number, before, from);
+  if (owner && /^(joined|started form)/.test(action)) {
+    const s = await settings(env);
+    for (const r of await all(env, 'SELECT id, body FROM messages WHERE id > ? AND phone = ? AND broadcast_id IS NULL', before, from)) await run(env, 'UPDATE messages SET body = ? WHERE id = ?', signed(s, r.body), r.id);
+  }
   if (action) await run(env, 'UPDATE inbound SET action = ? WHERE sid = ?', action, sid);
   return { ok: true };
 }

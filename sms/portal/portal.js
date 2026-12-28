@@ -282,7 +282,7 @@
           </section>
         </div>
         <aside class="review">
-          <div class="phone"><p class="fine">Preview</p><div class="bubble" dir="auto" id="preview"></div></div>
+          <div class="phone"><p class="fine">Preview</p><div class="bubble" dir="auto" id="preview" style="white-space:pre-wrap"></div><p class="fine">Each person's first message from you ends with our link, when it fits in one credit. It never adds to your cost.</p></div>
           <dl class="cost"><div><dt>People</dt><dd id="c-people">0</dd></div><div><dt>Credits each</dt><dd id="c-each">1</dd></div><div class="total"><dt>Total credits</dt><dd id="c-total">0</dd></div><div><dt id="c-afterlabel">Left after sending</dt><dd id="c-after">${num(credits())}</dd></div></dl>
           <p class="fine" id="c-note"></p>
           <button class="btn wide big" type="submit" id="go">Send</button>
@@ -300,7 +300,7 @@
         $('#m-right').innerHTML = `<b>${plural(e, 'credit')}</b> per person${people && !counting ? ` · <b>${num(total)}</b> total` : ''} · ${num(room)} left`;
         $('#m-bar').style.width = `${Math.min(100, ((m.length - (m.parts - 1) * m.per) / m.per) * 100)}%`;
         $('#m-rule').textContent = `${m.per} characters per credit${m.unicode ? ' because of the Hebrew or emoji' : ''}. “${me.account.org}: ” is added at the start and counts.${draft.image ? ` The picture adds ${plural(me.pricing.mms, 'credit')}.` : ''}`;
-        $('#preview').textContent = text;
+        $('#preview').textContent = e === 1 && !draft.image && measure(`${text}\neverythingshul.com/sms`).parts === 1 && !/everythingshul\.com/i.test(text) ? `${text}\neverythingshul.com/sms` : text;
         if (draft.image) { const img = new Image(); img.src = draft.image; img.alt = 'Your picture'; $('#preview').prepend(img); }
         $('#c-people').textContent = counting ? '…' : num(people);
         $('#c-each').textContent = num(e);

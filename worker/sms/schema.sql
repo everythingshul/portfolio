@@ -44,3 +44,4 @@ CREATE TABLE IF NOT EXISTS forms (id TEXT PRIMARY KEY, account_id TEXT NOT NULL,
 CREATE TABLE IF NOT EXISTS form_runs (id TEXT PRIMARY KEY, form_id TEXT NOT NULL, account_id TEXT NOT NULL, phone TEXT NOT NULL, step INTEGER NOT NULL DEFAULT 0, answers TEXT NOT NULL, status TEXT NOT NULL, started INTEGER NOT NULL, at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS form_runs_p ON form_runs (account_id, phone, status);
 CREATE INDEX IF NOT EXISTS form_runs_f ON form_runs (form_id, started);
+CREATE INDEX IF NOT EXISTS messages_who ON messages (account_id, phone);

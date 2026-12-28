@@ -59,6 +59,10 @@ export const fullText = (org, body) => `${org}: ${body}`;
 // A picture costs the text itself plus a fixed extra.
 export const creditsFor = (s, text, image) => measure(s, text).parts + (image ? Number(s.mms_credits) : 0);
 
+// Our link, added under a message only when the whole thing is still one credit (so never on a picture message).
+export const SIGNATURE = '\neverythingshul.com/sms';
+export const signed = (s, text, image) => (!/everythingshul\.com/i.test(text) && creditsFor(s, text + SIGNATURE, image) === 1 ? text + SIGNATURE : text);
+
 export async function limit(env, key, max, windowMs) {
   const since = Date.now() - windowMs;
   const r = await first(env, 'SELECT COUNT(*) c FROM attempts WHERE k = ? AND at > ?', key, since);

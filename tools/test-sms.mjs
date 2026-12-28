@@ -60,7 +60,7 @@ world.texts.length = 0; world.smsFail.add('8455550102');
 await api('/broadcasts/create', { groups: [gid], body: 'Mincha 6:15' }, token);
 await t.drain();
 assert.equal(world.texts.length, 2);
-assert.equal(world.texts[0].message, 'Shul A: Mincha 6:15');
+assert.equal(world.texts[0].message, 'Shul A: Mincha 6:15\neverythingshul.com/sms');
 assert.equal((await api('/me', null, token)).account.purchased, 98);
 assert.equal((await api('/broadcasts', null, token)).broadcasts[0].sent, 2);
 world.smsFail.clear();
@@ -368,5 +368,22 @@ let out = await admin({ number_charge: true }); assert.match(out.note, /Declined
 await admin({ number_charge: true }, 400);
 await later5(); assert.equal(acctRow().num_status, null); assert.equal(mails(), m0 + 2);
 await admin({ number_charge: true }); world.decline = false; await later5(); assert.equal(acctRow().num_status, 'active');
+
+
+// our link: on the first message to each person and on shared-number replies, only while it stays one credit
+const { signed, SIGNATURE } = await import('../worker/sms/lib.js');
+const S_ = { gsm_chars: 153, uni_chars: 67, mms_credits: 5 };
+assert.equal(signed(S_, 'Hi'), 'Hi' + SIGNATURE);
+assert.equal(signed(S_, 'x'.repeat(153 - SIGNATURE.length)).length, 153);
+assert.equal(signed(S_, 'x'.repeat(154 - SIGNATURE.length)).length, 154 - SIGNATURE.length);
+assert.equal(signed(S_, 'ש'.repeat(60)), 'ש'.repeat(60));
+assert.equal(signed(S_, 'Hi', 'pic'), 'Hi');
+assert.equal(signed(S_, 'see everythingshul.com'), 'see everythingshul.com');
+db.prepare('DELETE FROM inbound').run(); db.prepare('DELETE FROM attempts').run(); db.prepare('DELETE FROM messages').run(); db.prepare('DELETE FROM broadcasts').run();
+db.prepare('UPDATE accounts SET own_number = NULL, num_status = NULL, purchased_credits = 100, payg = 0 WHERE id = ?').run(aid);
+for (const want of [true, false]) { world.texts.length = 0; await api('/broadcasts/create', one1, token); await t.drain(); assert.equal(world.texts[0].message.endsWith(SIGNATURE), want, 'first=' + want); }
+world.texts.length = 0; await incoming('8455550611', 'HELP'); assert.equal(world.texts.length, 1);
+assert.equal(world.texts[0].message.endsWith(SIGNATURE), world.texts[0].message.length <= 153);
+world.texts.length = 0; await incoming('8455550612', 'START'); assert.ok(world.texts[0].message.endsWith(SIGNATURE));
 
 console.log('All texting tests passed.');

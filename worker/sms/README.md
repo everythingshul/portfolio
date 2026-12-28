@@ -21,6 +21,7 @@ Pages: `/sms/` (public), `/sms/portal/` (customers), `/sms/admin/` (owner). This
 - Own number ($4.99/month): the customer requests it and agrees to the charge; the owner buys it in SimpleSender, adds it under Accounts in the admin and presses Charge $4.99 (first charge only; `billingJobs` renews it). Their messages then go from it (`messages.sender`), and texts to it count only for their account.
 - A declined number charge is retried once after 5 minutes, then the number stops and the customer and owner are emailed.
 - Forms (`forms.js`, question types and checks in `questions.js`): only with an own number. Up to 10 questions, started by keyword or sent from the portal (a broadcast with `form_id`). Every text both ways uses credits. Answers are the one kind of incoming text a customer sees.
+- Signature (`signed()` in `lib.js`): `everythingshul.com/sms` goes under each person's first message from an account and under every reply from the shared number, only when the whole text is still one credit.
 - US and Canada numbers only.
 
 ## Free plan limits
