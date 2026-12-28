@@ -384,4 +384,54 @@ world.texts.length = 0; await incoming('8455550611', 'HELP'); assert.equal(world
 assert.equal(world.texts[0].message.endsWith(SIGNATURE), world.texts[0].message.length <= 153);
 world.texts.length = 0; await incoming('8455550612', 'START'); assert.ok(world.texts[0].message.endsWith(SIGNATURE));
 
+
+// testing: paid plans, BACK, check-and-change before SUBMIT, marking
+db.prepare('DELETE FROM inbound').run(); db.prepare('DELETE FROM attempts').run(); db.prepare('DELETE FROM optouts').run(); db.prepare('DELETE FROM form_runs').run(); db.prepare('DELETE FROM payments').run(); db.prepare('DELETE FROM messages').run(); db.prepare('DELETE FROM broadcasts').run();
+db.prepare("UPDATE accounts SET own_number = '8455550777', num_status = 'active', num_until = ?, purchased_credits = 500, default_pm = NULL WHERE id = ?").run(Date.now() + 9e8, aid);
+world.decline = false;
+for (const [type, name, price_cents, credits] of [['test_students', 'One student', 50, 1], ['test_tests', 'One test', 500, 1], ['test_monthly', 'School', 2000, '']]) await api('/admin/plans', { type, name, price_cents, credits, active: true }, A);
+const plan = (type) => one(`SELECT id FROM plans WHERE type = '${type}'`).id;
+await api('/forms/save', { kind: 'test', name: 'Chumash', keyword: 'chumash', questions: [{ q: 'Who?', type: 'short' }, { q: 'How many?', type: 'digits' }] }, token);
+const tid = (await api('/forms?kind=test', null, token)).forms[0].id;
+assert.ok(!(await api('/forms', null, token)).forms.some((x) => x.id === tid));
+got = await toOwn('8455550500', 'chumash'); assert.match(got[0].message, /not available/);
+await api('/buy', { plan_id: plan('test_students'), accept: true }, token);
+assert.equal(one('SELECT test_students n FROM accounts WHERE id = ?', aid)?.n ?? db.prepare('SELECT test_students n FROM accounts WHERE id = ?').get(aid).n, 1);
+got = await toOwn('8455550500', 'chumash'); assert.match(got[0].message, /1\/2\) Who\?[\s\S]*BACK/);
+got = await toOwn('8455550500', 'Moshe'); assert.match(got[0].message, /How many\?/);
+got = await toOwn('8455550500', 'go back'); assert.match(got[0].message, /1\/2\) Who\?/);
+await toOwn('8455550500', 'Aharon'); got = await toOwn('8455550500', '7'); assert.match(got[0].message, /full name/);
+got = await toOwn('8455550500', 'Dov Klein'); assert.match(got[0].message, /Check your answers:\n0\) Name: Dov Klein\n1\) Who\?\n   Aharon\n2\) How many\?\n   7/);
+got = await toOwn('8455550500', '2'); assert.match(got[0].message, /How many/);
+got = await toOwn('8455550500', '12'); assert.match(got[0].message, /   12/);
+got = await toOwn('8455550500', 'submit'); assert.match(got[0].message, /successfully submitted/);
+db.prepare('DELETE FROM inbound').run(); got = await toOwn('8455550500', 'chumash'); assert.match(got[0].message, /already sent/);
+let tr = await api('/forms/results?id=' + tid, null, token);
+assert.deepEqual([tr.runs[0].answers, tr.runs[0].name, tr.runs[0].status], [['Aharon', '12'], 'Dov Klein', 'done']);
+await api('/forms/save', { id: tid, name: 'Chumash', keyword: 'chumash', questions: [{ q: 'Changed', type: 'short' }] }, token, 409);
+await api('/forms/mark', { run_id: tr.runs[0].id, type: 'points', got: 3, of: 2 }, token, 400);
+await api('/forms/mark', { run_id: tr.runs[0].id, type: 'points', got: 1, of: 2, note: 'Nice work' }, other, 404);
+world.texts.length = 0;
+await api('/forms/mark', { run_id: tr.runs[0].id, type: 'points', got: 1, of: 2, note: 'Nice work', send: true }, token); await t.drain();
+assert.match(world.texts[0].message, /Your mark on Chumash: 1 out of 2\. Nice work/); assert.equal(world.texts[0].dedicatedNumber, '18455550777');
+world.texts.length = 0; await api('/forms/mark', { run_id: tr.runs[0].id, type: 'percent', percent: 90 }, token); await t.drain();
+assert.equal(world.texts.length, 0); assert.equal((await api('/forms/results?id=' + tid, null, token)).runs[0].mark, '90%');
+// no students left: sending is refused without charge; a per-test pack covers everyone
+const balance = () => db.prepare('SELECT purchased_credits n FROM accounts WHERE id = ?').get(aid).n;
+let c1 = balance(); world.texts.length = 0;
+await api('/forms/send', { form_id: tid, numbers: ['8455550501', '8455550502'], consent: true }, token); await t.drain();
+assert.equal(world.texts.length, 0); assert.equal(balance(), c1);
+await api('/buy', { plan_id: plan('test_tests'), accept: true }, token);
+await api('/forms/send', { form_id: tid, numbers: ['8455550500', '8455550501', '8455550502'], consent: true }, token); await t.drain();
+assert.deepEqual(world.texts.map((x) => x.to).sort(), ['8455550501', '8455550502']);
+assert.equal(db.prepare('SELECT test_tests n FROM accounts WHERE id = ?').get(aid).n, 0);
+// monthly testing renews; a declined card gets one more try
+db.prepare('DELETE FROM payments').run(); await api('/buy', { plan_id: plan('test_monthly'), accept: true }, token);
+const acc = () => db.prepare('SELECT * FROM accounts WHERE id = ?').get(aid);
+assert.equal(acc().test_status, 'active');
+world.decline = true; db.prepare('UPDATE accounts SET test_until = ?, num_until = ? WHERE id = ?').run(Date.now() - 1000, Date.now() + 9e8, aid); db.prepare('UPDATE payments SET created = created - 4e6').run(); t.store.set('billingDue', 0); await t.drain();
+assert.equal(acc().test_status, 'past_due');
+db.prepare('UPDATE accounts SET test_retry = ? WHERE id = ?').run(Date.now() - 1, aid); db.prepare('UPDATE payments SET created = created - 4e6').run(); await t.drain();
+assert.equal(acc().test_status, null); world.decline = false;
+
 console.log('All texting tests passed.');

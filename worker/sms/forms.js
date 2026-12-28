@@ -1,14 +1,16 @@
 // Forms by text, for accounts with their own number: a list of questions, asked one at a time. A person starts one by
 // texting its keyword to that number, or the account sends it to people. Every text, both ways, uses the account's credits.
 import { fail, id, clean, oneLine, all, first, run, stmt, settings, fullText, creditsFor, email, activeNumber, limit } from './lib.js';
-import { reserve } from './billing.js';
+import { reserve, takeSeats } from './billing.js';
 import { parseQuestions, cleanQuestions, askText, checkAnswer } from './questions.js';
 
-const OPEN = 864e5;   // a form waits a day for the next answer
+const OPEN = 864e5, TEST_OPEN = 7 * 864e5;   // a form waits a day for the next answer, a test a week
+const waits = (kind) => (kind === 'test' ? TEST_OPEN : OPEN);
 const STOP = ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT'];
 
 export const question = (f, i) => askText(f, parseQuestions(f.questions), i);
-export const openRun = (env, accountId, phone) => first(env, `SELECT * FROM form_runs WHERE account_id = ? AND phone = ? AND status = 'open' AND at > ? ORDER BY at DESC LIMIT 1`, accountId, phone, Date.now() - OPEN);
+export const openRun = (env, accountId, phone) => first(env, `SELECT r.*, f.kind FROM form_runs r JOIN forms f ON f.id = r.form_id
+  WHERE r.account_id = ? AND r.phone = ? AND r.status = 'open' AND r.at > (CASE f.kind WHEN 'test' THEN ? ELSE ? END) ORDER BY r.at DESC LIMIT 1`, accountId, phone, Date.now() - TEST_OPEN, Date.now() - OPEN);
 
 async function pay(env, a, f, need) {
   try { await reserve(env, a.id, need, `Form “${f.name}”: texts`, true); return true; }
@@ -29,14 +31,31 @@ export async function handleForm(env, a, { from, body, media, words }) {
   const say = (text) => run(env, 'INSERT INTO messages (phone, body) VALUES (?, ?)', from, text);
   const started = word && await first(env, 'SELECT * FROM forms WHERE account_id = ? AND keyword = ? AND active = 1', a.id, word);
   if (started) {
+    const test = started.kind === 'test';
     await limit(env, 'form:' + from, 6, 36e5);
-    const text = fullText(a.org, question(started, 0));
-    if (!await pay(env, a, started, creditsFor(s, body) + creditsFor(s, text))) return 'form: not enough credits';
+    // A test is taken once; someone who left part way carries on where they were.
+    const had = test && await first(env, 'SELECT * FROM form_runs WHERE form_id = ? AND phone = ? ORDER BY started DESC LIMIT 1', started.id, from);
+    if (had && had.status === 'done') {
+      const text = fullText(a.org, 'You already sent in this test.');
+      if (await pay(env, a, started, creditsFor(s, body) + creditsFor(s, text))) await say(text);
+      return 'test already taken';
+    }
+    const list = parseQuestions(started.questions);
+    const texts = had ? current(a, started, list, had) : [fullText(a.org, question(started, 0))];
+    if (test && !had && !await takeSeats(env, a, started, 1, true)) {
+      const text = fullText(a.org, 'This test is not available right now.');
+      if (await pay(env, a, started, creditsFor(s, body) + creditsFor(s, text))) await say(text);
+      try { await limit(env, 'testbroke:' + a.id, 1, 864e5); await email(env, a.email, 'A student could not start your test', [`Someone tried to start “${started.name}”, and you have no testing plan, students or tests left.`], { label: 'Get testing', url: `${env.SITE_URL}/sms/portal/#billing` }); } catch { /* told already today */ }
+      return 'test: nothing left to use';
+    }
+    if (!await pay(env, a, started, creditsFor(s, body) + cost(s, texts))) return 'form: not enough credits';
+    if (test && !had) await takeSeats(env, a, started, 1);
     await env.DB.batch([
       stmt(env, 'DELETE FROM optouts WHERE phone = ?', from),
       stmt(env, `UPDATE form_runs SET status = 'stopped' WHERE account_id = ? AND phone = ? AND status = 'open'`, a.id, from),
-      stmt(env, `INSERT INTO form_runs (id, form_id, account_id, phone, step, answers, status, started, at) VALUES (?,?,?,?,0,'[]','open',?,?)`, id(), started.id, a.id, from, Date.now(), Date.now()),
-      stmt(env, 'INSERT INTO messages (phone, body) VALUES (?, ?)', from, text),
+      had ? stmt(env, `UPDATE form_runs SET status = 'open', at = ?, tries = 0 WHERE id = ?`, Date.now(), had.id)
+        : stmt(env, `INSERT INTO form_runs (id, form_id, account_id, phone, step, answers, status, started, at) VALUES (?,?,?,?,0,'[]','open',?,?)`, id(), started.id, a.id, from, Date.now(), Date.now()),
+      ...texts.map((t) => stmt(env, 'INSERT INTO messages (phone, body) VALUES (?, ?)', from, t)),
     ]);
     return `started form ${started.name}`;
   }
@@ -44,6 +63,7 @@ export async function handleForm(env, a, { from, body, media, words }) {
   if (!r || word === 'HELP' || word === 'INFO') return null;
   const f = await first(env, 'SELECT * FROM forms WHERE id = ? AND active = 1', r.form_id);
   if (!f) return null;
+  if (f.kind === 'test') return testReply(env, a, f, r, s, { from, body, media, words });
   const answers = JSON.parse(r.answers), list = parseQuestions(f.questions), q = list[r.step];
   let status = 'open', step = r.step, tries = r.tries, text, took = false;
   if (word === 'EXIT') { status = 'stopped'; text = 'Okay, the form is closed.'; }
@@ -65,34 +85,104 @@ export async function handleForm(env, a, { from, body, media, words }) {
   return status === 'done' ? `finished form ${f.name}` : `form ${f.name}`;
 }
 
+/* ---------- tests: BACK, checking all answers, then SUBMIT ---------- */
+const cost = (s, texts) => texts.reduce((n, t) => n + creditsFor(s, t), 0);
+const WHO = 'What is your full name?';
+
+// Every answer, for checking before sending. Long tests go as several texts.
+function review(a, list, answers, name) {
+  const lines = ['Check your answers:', ...(name ? [`0) Name: ${name}`] : []), ...list.map((q, i) => `${i + 1}) ${q.q}\n   ${answers[i] ?? ''}`),
+    'Reply a number to change that answer, or SUBMIT to send your test.'];
+  const out = [];
+  for (const line of lines) {
+    if (!out.length || out[out.length - 1].length + line.length > 1400) out.push(line);
+    else out[out.length - 1] += '\n' + line;
+  }
+  return out.map((t, i) => (i ? t : fullText(a.org, t)));
+}
+// What someone part way through should see now.
+function current(a, f, list, r) {
+  if (r.edit === 2) return [fullText(a.org, WHO)];
+  if (r.step >= list.length && r.edit !== 1) return review(a, list, JSON.parse(r.answers), r.name);
+  return [fullText(a.org, askText({ kind: 'test' }, list, Math.min(r.step, list.length - 1)))];
+}
+
+async function testReply(env, a, f, r, s, { from, body, media, words }) {
+  const list = parseQuestions(f.questions), answers = JSON.parse(r.answers), n = list.length;
+  const said = words.join(' ');
+  let { step, edit, name } = r, status = 'open', texts;
+  const reviewing = () => review(a, list, answers, name);
+  const ask = (i) => [fullText(a.org, askText({}, list, i).replace(/ ?Reply EXIT to leave\.$/, ''))];
+  if (said === 'EXIT') { status = 'stopped'; texts = [fullText(a.org, f.keyword ? `You left the test. Text ${f.keyword} to carry on.` : 'You left the test.')]; }
+  else if (said === 'BACK' || said === 'GO BACK') {
+    if (edit) { edit = 0; step = n; texts = reviewing(); }                   // back to the list of answers
+    else if (step >= n) { edit = 1; step = n - 1; texts = ask(step); }
+    else if (step > 0) { step--; answers.length = step; texts = ask(step); }
+    else texts = [fullText(a.org, 'This is the first question.'), ...ask(0)];
+  } else if (edit === 2) {
+    const got = checkAnswer({ type: 'name' }, body);
+    if (got.error) texts = [fullText(a.org, got.error)];
+    else { name = got.value; edit = 0; texts = reviewing(); }
+  } else if (step >= n && !edit) {
+    const num = /^\d+$/.test(body.trim()) ? Number(body.trim()) : null;
+    if (['SUBMIT', 'CONFIRM', 'CONFIRM SUBMIT'].includes(said)) { status = 'done'; texts = [fullText(a.org, `Your test was successfully submitted.${f.done_msg ? ' ' + f.done_msg : ''}`)]; }
+    else if (num === 0 && name) { edit = 2; texts = [fullText(a.org, WHO)]; }
+    else if (num >= 1 && num <= n) { edit = 1; step = num - 1; texts = ask(step); }
+    else texts = [fullText(a.org, `Reply a number from 1 to ${n} to change that answer, or SUBMIT to send your test.`)];
+  } else {
+    const got = checkAnswer(list[step], body);
+    if (got.error) texts = [fullText(a.org, `${got.error} (BACK or EXIT)`)];
+    else {
+      answers[step] = got.value;
+      step = edit ? n : step + 1; edit = 0;
+      if (step < n) texts = ask(step);
+      else if (!name && !await first(env, `SELECT 1 x FROM contacts WHERE account_id = ? AND phone = ? AND TRIM(COALESCE(first,'') || COALESCE(last,'')) != ''`, a.id, from)) { edit = 2; texts = [fullText(a.org, WHO)]; }
+      else texts = reviewing();
+    }
+  }
+  // Out of credits: nothing is lost, and the keyword brings them back to the same place.
+  if (!await pay(env, a, f, creditsFor(s, body || ' ', media) + cost(s, texts))) { await run(env, `UPDATE form_runs SET status = 'stopped' WHERE id = ?`, r.id); return `test ${f.name}: not enough credits`; }
+  await env.DB.batch([
+    stmt(env, 'UPDATE form_runs SET step = ?, edit = ?, name = ?, answers = ?, status = ?, at = ? WHERE id = ?', step, edit, name || null, JSON.stringify(answers), status, Date.now(), r.id),
+    ...texts.map((t) => stmt(env, 'INSERT INTO messages (phone, body) VALUES (?, ?)', from, t)),
+  ]);
+  return status === 'done' ? `submitted test ${f.name}` : `test ${f.name}`;
+}
+
 /* ---------- the portal ---------- */
 const own = async (env, a, fid) => (await first(env, 'SELECT * FROM forms WHERE id = ? AND account_id = ?', fid || '', a.id)) || Promise.reject(fail('Form not found.', 404));
 
-export async function listForms(env, a) {
-  const rows = await all(env, `SELECT f.id, f.name, f.keyword, f.intro, f.done_msg, f.questions,
-    (SELECT COUNT(*) FROM form_runs r WHERE r.form_id = f.id AND r.answers != '[]') answered FROM forms f WHERE f.account_id = ? ORDER BY f.created DESC`, a.id);
+export async function listForms(env, a, kind = 'form') {
+  const rows = await all(env, `SELECT f.id, f.name, f.kind, f.keyword, f.intro, f.done_msg, f.mark_msg, f.questions,
+    (SELECT COUNT(*) FROM form_runs r WHERE r.form_id = f.id AND ${kind === 'test' ? "r.status = 'done'" : "r.answers != '[]'"}) answered,
+    (SELECT COUNT(*) FROM form_runs r WHERE r.form_id = f.id AND r.status = 'done' AND r.marked IS NULL) unmarked FROM forms f WHERE f.account_id = ? AND f.kind = ? ORDER BY f.created DESC`, a.id, kind);
   return { forms: rows.map((f) => ({ ...f, first: question(f, 0), questions: parseQuestions(f.questions) })) };
 }
 
 export async function saveForm(env, a, b, reserved) {
   const name = oneLine(b.name, 60), intro = oneLine(b.intro, 160), done = oneLine(b.done_msg, 160);
   const keyword = oneLine(b.keyword, 30).toUpperCase() || null;
-  if (!name) throw fail('Name the form.');
-  const questions = cleanQuestions(b.questions);
+  const old = b.id ? await own(env, a, b.id) : null;
+  const kind = old ? old.kind : b.kind === 'test' ? 'test' : 'form';
+  if (!name) throw fail(`Name the ${kind}.`);
+  const questions = cleanQuestions(b.questions, kind === 'test' ? 30 : 10);
+  if (keyword && ['BACK', 'GO', 'SUBMIT', 'CONFIRM'].includes(keyword)) throw fail('That word is reserved. Choose another keyword.');
   if (keyword && !/^[A-Z0-9]{2,20}$/.test(keyword)) throw fail('A keyword is 2 to 20 letters or numbers, no spaces.');
   if (keyword && reserved.includes(keyword)) throw fail('That word is reserved. Choose another keyword.');
   if (keyword && await first(env, 'SELECT 1 x FROM groups WHERE account_id = ? AND keyword = ?', a.id, keyword)) throw fail('One of your groups uses that word. Choose another.', 409);
   if (keyword && await first(env, 'SELECT 1 x FROM forms WHERE account_id = ? AND keyword = ? AND id != ?', a.id, keyword, b.id || '')) throw fail('Another of your forms uses that word.', 409);
   if (b.id) {
-    await own(env, a, b.id);
+    if (kind === 'test' && old.questions !== JSON.stringify(questions) && await first(env, 'SELECT 1 x FROM form_runs WHERE form_id = ?', b.id))
+      throw fail('Students have already started this test, so its questions cannot change. Make a new test instead.', 409);
     // Answers being given belong to the old questions, so those end here.
     await env.DB.batch([
       stmt(env, `UPDATE form_runs SET status = 'stopped' WHERE form_id = ? AND status = 'open' AND ? != (SELECT questions FROM forms WHERE id = ?)`, b.id, JSON.stringify(questions), b.id),
       stmt(env, 'UPDATE forms SET name = ?, keyword = ?, intro = ?, done_msg = ?, questions = ? WHERE id = ?', name, keyword, intro, done, JSON.stringify(questions), b.id),
     ]);
   } else {
-    if ((await first(env, 'SELECT COUNT(*) c FROM forms WHERE account_id = ?', a.id)).c >= 30) throw fail('You can have up to 30 forms.');
-    await run(env, 'INSERT INTO forms (id, account_id, name, keyword, intro, done_msg, questions, created) VALUES (?,?,?,?,?,?,?,?)', id(), a.id, name, keyword, intro, done, JSON.stringify(questions), Date.now());
+    const most = kind === 'test' ? 200 : 30;
+    if ((await first(env, 'SELECT COUNT(*) c FROM forms WHERE account_id = ? AND kind = ?', a.id, kind)).c >= most) throw fail(`You can have up to ${most} ${kind}s.`);
+    await run(env, 'INSERT INTO forms (id, account_id, name, keyword, intro, done_msg, questions, created, kind) VALUES (?,?,?,?,?,?,?,?,?)', id(), a.id, name, keyword, intro, done, JSON.stringify(questions), Date.now(), kind);
   }
   return { ok: true };
 }
@@ -105,12 +195,56 @@ export async function deleteForm(env, a, b) {
 
 export async function results(env, a, fid) {
   const f = await own(env, a, fid);
-  return { form: { id: f.id, name: f.name, questions: parseQuestions(f.questions).map((q) => q.q) },
-    runs: (await all(env, `SELECT r.phone, r.answers, r.status, r.started, r.at, (SELECT TRIM(COALESCE(c.first,'') || ' ' || COALESCE(c.last,'')) FROM contacts c WHERE c.account_id = r.account_id AND c.phone = r.phone) name
-      FROM form_runs r WHERE r.form_id = ? ORDER BY r.started DESC LIMIT 1000`, f.id)).map((r) => ({ ...r, answers: JSON.parse(r.answers), status: r.status === 'open' && r.at < Date.now() - OPEN ? 'stopped' : r.status })) };
+  const rows = await all(env, `SELECT r.id, r.phone, r.answers, r.status, r.started, r.at, r.mark, r.mark_note, r.marked, r.mark_sent,
+    COALESCE(r.name, (SELECT TRIM(COALESCE(c.first,'') || ' ' || COALESCE(c.last,'')) FROM contacts c WHERE c.account_id = r.account_id AND c.phone = r.phone)) name,
+    (SELECT group_concat(g.name, ', ') FROM members m JOIN contacts c ON c.id = m.contact_id JOIN groups g ON g.id = m.group_id WHERE c.account_id = r.account_id AND c.phone = r.phone) groups
+    FROM form_runs r WHERE r.form_id = ? ORDER BY r.started DESC LIMIT 1000`, f.id);
+  return { form: { id: f.id, name: f.name, kind: f.kind, mark_msg: f.mark_msg || '', questions: parseQuestions(f.questions).map((q) => q.q) },
+    runs: rows.map((r) => ({ ...r, answers: JSON.parse(r.answers), status: r.status === 'open' && r.at < Date.now() - waits(f.kind) ? 'stopped' : r.status })) };
+}
+
+const ownRun = async (env, a, rid) => (await first(env, `SELECT r.*, f.name test, f.kind FROM form_runs r JOIN forms f ON f.id = r.form_id WHERE r.id = ? AND r.account_id = ?`, rid || '', a.id)) || Promise.reject(fail('Not found.', 404));
+
+// Removing one person's answers. For a test this lets them take it again.
+export async function deleteRun(env, a, b) {
+  await ownRun(env, a, b.run_id);
+  await run(env, 'DELETE FROM form_runs WHERE id = ?', b.run_id);
+  return { ok: true };
+}
+
+// The mark on a submitted test, and texting it to the student when asked.
+export async function markRun(env, a, b) {
+  const r = await ownRun(env, a, b.run_id);
+  if (r.kind !== 'test') throw fail('Only tests are marked.');
+  const n = (v) => (v === '' || v == null ? NaN : Number(v));
+  let mark;
+  if (b.type === 'percent') {
+    const p = n(b.percent);
+    if (!(p >= 0 && p <= 100)) throw fail('Enter a percentage from 0 to 100.');
+    mark = `${p}%`;
+  } else {
+    const got = n(b.got), of = n(b.of);
+    if (!(of > 0 && got >= 0 && got <= of && of <= 1000)) throw fail('Enter how many were correct, and out of how many.');
+    mark = `${got} out of ${of}`;
+  }
+  const note = clean(b.note, 600);
+  let sent = null;
+  if (b.send) {
+    if (!activeNumber(a)) throw fail('Sending the mark needs your own number.', 402);
+    if (await first(env, 'SELECT 1 x FROM optouts WHERE phone = ?', r.phone)) throw fail('This person replied STOP, so the mark cannot be texted. Turn off sending to save it.');
+    const s = await settings(env), text = fullText(a.org, `Your mark on ${r.test}: ${mark}.${note ? ' ' + note : ''}`);
+    await reserve(env, a.id, creditsFor(s, text), `Test “${r.test}”: marks sent`, true);
+    await run(env, 'INSERT INTO messages (account_id, phone, body, sender) VALUES (?,?,?,?)', a.id, r.phone, text, a.own_number);
+    sent = Date.now();
+  }
+  await env.DB.batch([
+    stmt(env, 'UPDATE form_runs SET mark = ?, mark_note = ?, marked = ?, mark_sent = COALESCE(?, mark_sent) WHERE id = ?', mark, note, Date.now(), sent, r.id),
+    stmt(env, 'UPDATE forms SET mark_msg = ? WHERE id = ?', note, r.form_id),
+  ]);
+  return { ok: true, sent: !!sent };
 }
 
 export const formForSend = async (env, a, fid) => {
-  if (!activeNumber(a)) throw fail('Forms need your own number ($4.99 a month). Request it on your Account page.', 402);
+  if (!activeNumber(a)) throw fail('Forms and tests need your own number ($4.99 a month). Request it on your Account page.', 402);
   return own(env, a, fid);
 };

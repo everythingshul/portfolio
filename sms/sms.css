@@ -262,3 +262,29 @@ dialog.builder { width: min(560px, calc(100vw - 20px)); }
 .qcard label.check { display: flex; }
 .qcard .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
 .qcard .actions { justify-content: flex-end; margin-top: 8px; }
+
+/* forms and tests */
+.switch { display: inline-flex; gap: 4px; padding: 4px; margin: 0 0 16px; border: 1px solid var(--line); border-radius: 10px; }
+.switch a { padding: 7px 18px; border-radius: 7px; }
+.switch a.on { background: rgba(37,169,234,0.18); color: var(--ink); }
+.qhelp { margin: 8px 0 0; }
+.student header { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.student .mark { font-weight: 700; }
+.student .actions, .exports { flex-wrap: wrap; gap: 8px; }
+.answers { padding-inline-start: 20px; }
+.answers li { margin: 8px 0; }
+.answers span { display: block; color: var(--ink-3); white-space: pre-wrap; overflow-wrap: anywhere; }
+#printout { display: none; }
+@media print {
+  body.printing { background: #fff !important; color: #000 !important; }
+  body.printing > :not(#printout) { display: none !important; }
+  body.printing #printout { display: block; }
+  #printout * { color: #000; }
+  #printout .sheet { break-after: page; page-break-after: always; }
+  #printout .sheet:last-child { break-after: auto; page-break-after: auto; }
+  #printout table { border-collapse: collapse; margin-bottom: 18px; }
+  #printout th, #printout td { text-align: left; border: 0; padding: 3px 14px 3px 0; vertical-align: top; }
+  #printout li { break-inside: avoid; margin-bottom: 10px; }
+  #printout .answer { white-space: pre-wrap; margin: 2px 0 0; }
+}
+@media print { @page { margin: 16mm; } }

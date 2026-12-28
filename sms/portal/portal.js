@@ -205,32 +205,53 @@
   /* ---------- the form builder ---------- */
   const QTYPES = [['short', 'Short answer'], ['paragraph', 'Paragraph'], ['name', 'Full name (first and last)'], ['email', 'Email address'], ['phone', 'Phone number'], ['digits', 'Digits only'], ['number', 'Number'],
     ['choice', 'Multiple choice (pick one)'], ['yesno', 'Yes or no'], ['scale', 'Linear scale or rating'], ['date', 'Date'], ['time', 'Time'], ['url', 'Web address']];
-  function formEditor(f) {
+  // Under each answer type: what it is, and exactly what the person has to text back.
+  const QHELP = {
+    short: ['A few words, on any subject.', 'Any text, such as “Chicken”. If you set a word count, length or required text below, it must match that too.'],
+    paragraph: ['A longer answer, in their own words.', 'Any text, a sentence or several.'],
+    name: ['Their full name.', 'At least two words with no numbers, such as “Moshe Klein”.'],
+    email: ['An email address.', 'An address such as name@example.com.'],
+    phone: ['A phone number.', 'A number with the area code, such as 845-555-0100.'],
+    digits: ['Digits and nothing else, such as a code or an ID.', 'Only 0 to 9, no spaces or dashes, such as 4821.'],
+    number: ['An amount or a count.', 'A number, such as 18 or $1,200.50.'],
+    choice: ['They pick one from your list. The list is texted to them with numbers.', 'The number next to their choice, such as 2. Typing the choice exactly also works.'],
+    yesno: ['A yes or no question.', 'YES or NO. Y, N, כן and לא also work.'],
+    scale: ['A rating on a range of numbers.', 'One whole number in the range, such as 4.'],
+    date: ['A calendar date (English date).', 'Month/day/year, such as 4/15/2027. Without a year, this year is used.'],
+    time: ['A time of day.', 'A time such as 8:30 PM or 20:30.'],
+    url: ['A web address.', 'An address such as example.com.'],
+  };
+  const qhelp = (type) => `<p class="fine qhelp">${QHELP[type][0]}<br><b>They reply:</b> ${QHELP[type][1]}</p>`;
+  const hint = (text) => `<p class="fine">${text}</p>`;
+  function formEditor(f, kind = f?.kind || 'form') {
+    const test = kind === 'test', most = test ? 30 : 10, Word = test ? 'Test' : 'Form';
     const list = f ? f.questions.map((q) => ({ ...q })) : [{ q: '', type: 'short' }];
     const input = (i, k, label, value, extra = '') => `<label>${label}<input data-q="${i}" data-k="${k}" value="${esc(value ?? '')}" ${extra} /></label>`;
     const tick = (i, k, label, on_) => `<label class="check"><input type="checkbox" data-q="${i}" data-k="${k}"${on_ ? ' checked' : ''} /><span>${label}</span></label>`;
-    const limits = (i, q, what) => `<div class="two">${input(i, 'min', `Smallest ${what}`, q.min, 'type="number"')}${input(i, 'max', `Largest ${what}`, q.max, 'type="number"')}</div>`;
-    const extras = (q, i) => (q.type === 'choice' ? `<label>Choices, one per line (2 to 10)<textarea data-q="${i}" data-k="options" rows="3" dir="auto">${esc((q.options || []).join('\n'))}</textarea></label>${tick(i, 'other', 'Let them type their own answer', q.other)}`
-      : q.type === 'short' ? `${input(i, 'words', 'At least this many words (optional)', q.words, 'type="number" min="1" max="20"')}${input(i, 'contains', 'Must include this text (optional)', q.contains, 'maxlength="40" dir="auto"')}${limits(i, q, 'length')}`
+    const limits = (i, q, what) => `<div class="two">${input(i, 'min', `Smallest ${what}`, q.min, 'type="number"')}${input(i, 'max', `Largest ${what}`, q.max, 'type="number"')}</div>${hint(`Optional. An answer outside this ${what} is not accepted and they are asked again.`)}`;
+    const extras = (q, i) => (q.type === 'choice' ? `<label>Choices, one per line (2 to 10)<textarea data-q="${i}" data-k="options" rows="3" dir="auto">${esc((q.options || []).join('\n'))}</textarea></label>${tick(i, 'other', 'Let them type their own answer', q.other)}${hint('If ticked, they may text words of their own in place of a number.')}`
+      : q.type === 'short' ? `${input(i, 'words', 'At least this many words (optional)', q.words, 'type="number" min="1" max="20"')}${hint('With 2, one word alone is not accepted.')}${input(i, 'contains', 'Must include this text (optional)', q.contains, 'maxlength="40" dir="auto"')}${hint('Their answer must have this somewhere in it.')}${limits(i, q, 'length')}`
       : q.type === 'paragraph' ? limits(i, q, 'length') : q.type === 'digits' ? limits(i, q, 'number of digits')
-      : q.type === 'number' ? `${limits(i, q, 'value')}${tick(i, 'whole', 'Whole numbers only', q.whole)}`
-      : q.type === 'scale' ? `<div class="two"><label>From<select data-q="${i}" data-k="min"><option value="1">1</option><option value="0"${q.min === 0 ? ' selected' : ''}>0</option></select></label><label>To<select data-q="${i}" data-k="max">${[2, 3, 4, 5, 6, 7, 8, 9, 10].map((v) => `<option${(q.max ?? 5) === v ? ' selected' : ''}>${v}</option>`).join('')}</select></label></div><div class="two">${input(i, 'low', 'Low end means (optional)', q.low, 'maxlength="30" dir="auto"')}${input(i, 'high', 'High end means (optional)', q.high, 'maxlength="30" dir="auto"')}</div>` : '');
+      : q.type === 'number' ? `${limits(i, q, 'value')}${tick(i, 'whole', 'Whole numbers only', q.whole)}${hint('If ticked, 2.5 is not accepted.')}`
+      : q.type === 'scale' ? `<div class="two"><label>From<select data-q="${i}" data-k="min"><option value="1">1</option><option value="0"${q.min === 0 ? ' selected' : ''}>0</option></select></label><label>To<select data-q="${i}" data-k="max">${[2, 3, 4, 5, 6, 7, 8, 9, 10].map((v) => `<option${(q.max ?? 5) === v ? ' selected' : ''}>${v}</option>`).join('')}</select></label></div><div class="two">${input(i, 'low', 'Low end means (optional)', q.low, 'maxlength="30" dir="auto"')}${input(i, 'high', 'High end means (optional)', q.high, 'maxlength="30" dir="auto"')}</div>${hint('Those words are texted with the question, such as 1 = poor, 5 = great.')}` : '');
     const card = (q, i) => `<fieldset class="qcard"><legend>Question ${i + 1}</legend>
       ${input(i, 'q', 'Question', q.q, 'maxlength="200" dir="auto"')}
       <label>Answer type<select data-q="${i}" data-k="type">${QTYPES.map(([v, l]) => `<option value="${v}"${q.type === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${qhelp(q.type)}
       ${extras(q, i)}
-      ${input(i, 'error', 'Reply if the answer is not accepted (optional)', q.error, 'maxlength="120" dir="auto"')}
+      ${input(i, 'error', 'Reply if the answer is not accepted (optional)', q.error, 'maxlength="120" dir="auto"')}${hint('Texted back when their answer does not fit. Left empty, we explain what is needed.')}
       <div class="actions">${i > 0 ? `<button type="button" class="btn-ghost sm" data-up="${i}">Move up</button>` : ''}${list.length > 1 ? `<button type="button" class="btn-ghost sm danger" data-rmq="${i}">Remove</button>` : ''}</div></fieldset>`;
-    const done = dialog({ title: f ? 'Edit form' : 'New form', ok: f ? 'Save' : 'Create form',
-      submit: (v) => call('/forms/save', { id: f?.id, name: v.name, keyword: v.keyword, intro: v.intro, done_msg: v.done_msg, questions: list.map((q) => ({ ...q, options: (q.options || []).filter((o) => o.trim()) })) }),
-      body: field('name', 'Form name (only you see it)', 'text', `required maxlength="60" dir="auto" value="${esc(f?.name || '')}"`) +
+    const done = dialog({ title: f ? `Edit ${kind}` : `New ${kind}`, ok: f ? 'Save' : `Create ${kind}`,
+      submit: (v) => call('/forms/save', { kind, id: f?.id, name: v.name, keyword: v.keyword, intro: v.intro, done_msg: v.done_msg, questions: list.map((q) => ({ ...q, options: (q.options || []).filter((o) => o.trim()) })) }),
+      body: field('name', test ? 'Test name (students see it with their mark)' : 'Form name (only you see it)', 'text', `required maxlength="60" dir="auto" value="${esc(f?.name || '')}"`) +
         field('keyword', 'Keyword people text to start it (optional)', 'text', `maxlength="20" value="${esc(f?.keyword || '')}" style="text-transform:uppercase"`) +
         field('intro', 'Opening words (optional)', 'text', `maxlength="160" dir="auto" value="${esc(f?.intro || '')}"`) +
+        (test ? '<p class="fine">The first text tells students they can reply BACK to fix the question before. After the last question they see all their answers, can reply a number to change one, and reply SUBMIT to send the test.</p>' : '') +
         '<div id="qs"></div><button type="button" class="btn-line sm" id="addq">Add a question</button>' +
-        field('done_msg', 'Thank-you message (optional)', 'text', `maxlength="160" dir="auto" value="${esc(f?.done_msg || '')}"`) });
+        field('done_msg', test ? 'Extra words after “successfully submitted” (optional)' : 'Thank-you message (optional)', 'text', `maxlength="160" dir="auto" value="${esc(f?.done_msg || '')}"`) });
     const box = [...document.querySelectorAll('dialog')].at(-1), qs = box.querySelector('#qs');
     box.classList.add('builder');
-    const draw = () => { qs.innerHTML = list.map(card).join(''); box.querySelector('#addq').hidden = list.length >= 10; };
+    const draw = () => { qs.innerHTML = list.map(card).join(''); box.querySelector('#addq').hidden = list.length >= most; };
     qs.addEventListener('input', (e) => {
       const el = e.target, q = list[el.dataset.q], k = el.dataset.k;
       if (!q) return;
@@ -248,6 +269,86 @@
     });
     draw();
     return done;
+  }
+
+  const switcher = (on_) => `<nav class="switch" aria-label="Forms or tests"><a href="#forms"${on_ === 'forms' ? ' class="on"' : ''}>Forms</a><a href="#tests"${on_ === 'tests' ? ' class="on"' : ''}>Tests</a></nav>`;
+  const upgradeBox = (what) => `<section class="panel upgrade"><h2>${what} need your own number</h2><p>${what} do not work on our shared number. Upgrade to a number of your own for <b>${price()} a month</b>. You can write them now and send them once the number is set up.</p>
+    ${me.account.num_agreed ? '<p class="fine">We have your request and will set it up. We will be in touch by email.</p>' : '<div class="row"><button class="btn" id="getnumber">Get your own number</button></div>'}</section>`;
+  // What the account can still use for testing.
+  const testingLeft = () => {
+    const t = me.testing;
+    if (t.status === 'active' || t.status === 'canceling') return `${esc(t.plan)}: unlimited tests until ${date(t.until)}`;
+    const left = [t.tests ? plural(t.tests, 'test') : '', t.students ? plural(t.students, 'student') : ''].filter(Boolean);
+    return left.length ? `You have ${left.join(' and ')} left to use` : '';
+  };
+  const STATE = { open: 'Still answering', done: 'Submitted', stopped: 'Not finished' };
+  // Each student's test on its own page; the browser's print box also saves it as a PDF.
+  function printTests(form, runs) {
+    const box = document.createElement('div');
+    box.id = 'printout';
+    box.innerHTML = runs.map((r) => `<section class="sheet"><h1><bdi>${esc(form.name)}</bdi></h1>
+      <table><tr><th>Name</th><td><bdi>${esc(r.name || '')}</bdi></td></tr><tr><th>Phone</th><td>${fmt(r.phone)}</td></tr>${r.groups ? `<tr><th>Group</th><td><bdi>${esc(r.groups)}</bdi></td></tr>` : ''}
+      <tr><th>Date</th><td>${date(r.at)}</td></tr><tr><th>Status</th><td>${STATE[r.status]}</td></tr><tr><th>Mark</th><td>${esc(r.mark || '')}</td></tr>${r.mark_note ? `<tr><th>Comment</th><td><bdi>${esc(r.mark_note)}</bdi></td></tr>` : ''}</table>
+      <ol>${form.questions.map((q, i) => `<li><p><b><bdi>${esc(q)}</bdi></b></p><p class="answer"><bdi>${esc(r.answers[i] ?? '')}</bdi></p></li>`).join('')}</ol></section>`).join('');
+    document.body.appendChild(box);
+    document.body.classList.add('printing');
+    const done = () => { box.remove(); document.body.classList.remove('printing'); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    window.print();
+  }
+  const sheetRows = (form, runs) => [['Name', 'Phone', 'Group', 'Date', 'Status', 'Mark', 'Comment', ...form.questions],
+    ...runs.map((r) => [r.name, fmt(r.phone), r.groups, date(r.at), STATE[r.status], r.mark, r.mark_note, ...form.questions.map((q, i) => r.answers[i])])];
+  const oneSheet = (form, r) => [['', ''], ['Test', form.name], ['Name', r.name], ['Phone', fmt(r.phone)], ['Group', r.groups], ['Date', date(r.at)], ['Status', STATE[r.status]], ['Mark', r.mark], ['Comment', r.mark_note], ['', ''], ['Question', 'Answer'],
+    ...form.questions.map((q, i) => [q, r.answers[i]])].slice(1);
+
+  async function markDialog(form, r) {
+    const points = !/%$/.test(r.mark || ''), [, got = '', of = form.questions.length] = (r.mark || '').match(/^([\d.]+) out of ([\d.]+)$/) || [];
+    let sent = false;
+    const done = dialog({ title: `Mark: ${esc(r.name || fmt(r.phone))}`, ok: 'Save mark',
+      body: `<ol class="answers">${form.questions.map((q, i) => `<li><b dir="auto">${esc(q)}</b><span dir="auto">${esc(r.answers[i] ?? '')}</span></li>`).join('')}</ol>
+        <label for="m-type">Mark as</label><select id="m-type" name="type"><option value="points">How many were correct</option><option value="percent"${points ? '' : ' selected'}>Percentage</option></select>
+        <div class="two" id="m-points"><label>Correct<input name="got" type="number" step="any" min="0" value="${esc(got)}" /></label><label>Out of<input name="of" type="number" step="any" min="1" value="${esc(of)}" /></label></div>
+        <label id="m-percent">Percentage<input name="percent" type="number" step="any" min="0" max="100" value="${points ? '' : esc(parseFloat(r.mark))}" /></label>
+        <label for="m-note">Message to the student (optional)</label><textarea id="m-note" name="note" rows="3" maxlength="600" dir="auto">${esc(r.mark_note ?? form.mark_msg)}</textarea>
+        <label class="check"><input type="checkbox" name="send" /><span>Text the mark and message to the student (uses credits).${r.mark_sent ? ` Last sent ${date(r.mark_sent)}.` : ''}</span></label>`,
+      submit: async (v) => { sent = (await call('/forms/mark', { run_id: r.id, type: v.type, got: v.got, of: v.of, percent: v.percent, note: v.note, send: !!v.send })).sent; } });
+    const box = [...document.querySelectorAll('dialog')].at(-1), type = box.querySelector('#m-type');
+    const show = () => { box.querySelector('#m-points').hidden = type.value !== 'points'; box.querySelector('#m-percent').hidden = type.value !== 'percent'; };
+    type.addEventListener('change', show); show();
+    if (!await done) return false;
+    toast(sent ? 'Mark saved and texted.' : 'Mark saved.');
+    return true;
+  }
+
+  async function sendDialog(f, groups) {
+    let picked;
+    const sent = await dialog({ title: `Send “${esc(f.name)}”`, ok: 'Next',
+      body: `${groups.length ? `<div class="picks">${groups.map((g) => `<label class="pickrow"><input type="checkbox" name="g_${g.id}" /><span dir="auto">${esc(g.name)}</span><small>${plural(g.members, 'person', 'people')}</small></label>`).join('')}</div>` : ''}
+        <label for="f-nums">Single numbers (optional, one per line)</label><textarea id="f-nums" name="numbers" rows="3"></textarea>
+        <label class="check"><input type="checkbox" name="consent" /><span>The numbers I typed agreed to get text messages from me.</span></label>
+        <p class="fine">Each person gets the first question now. Every question and answer uses credits.${f.kind === 'test' ? ' People who already have this test are skipped.' : ''}</p>`,
+      submit: async (v) => {
+        const to = { groups: groups.filter((g) => v[`g_${g.id}`]).map((g) => g.id), numbers: v.numbers.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean) };
+        const bad = to.numbers.filter((x) => !phone10(x));
+        if (bad.length) throw new Error(`Not a US or Canada number: ${bad[0]}`);
+        const c = await call('/compose', { ...to, body: f.first });
+        if (!c.recipients) throw new Error('Choose a group with people in it, or add a number.');
+        if (to.numbers.length && !v.consent) throw new Error('Please tick that the numbers you typed agreed to get your texts.');
+        picked = { ...to, consent: !!v.consent, people: c.recipients, total: c.total };
+      } });
+    if (!sent || !await confirmBox(`Send this ${f.kind}?`, `<b>${plural(picked.people, 'person', 'people')}</b> get the first question now, using up to <b>${plural(picked.total, 'credit')}</b>. Each answer and next question uses more.`, 'Send now')) return;
+    await call('/forms/send', { groups: picked.groups, numbers: picked.numbers, consent: picked.consent, form_id: f.id });
+    toast('On its way. Check History if anything does not arrive.'); await loadMe(); header();
+  }
+
+  function testingPlans(d) {
+    const plans = d.plans.filter((x) => x.type.startsWith('test_')), t = me.testing, left = testingLeft();
+    if (!plans.length && !left) return '';
+    const what = (x) => (x.type === 'test_monthly' ? 'Unlimited tests and students' : x.type === 'test_students' ? `${plural(x.credits, 'student')} taking a test` : `${plural(x.credits, 'test')}, any number of students`);
+    return `<h2 id="testing">Testing</h2><p class="fine">${left ? left + '. ' : ''}Questions and answers also use credits. A monthly testing plan renews until you cancel; the others are one payment and do not expire.</p>
+      ${t.status ? `<div class="row">${t.status === 'canceling' ? '<button class="btn-line sm" id="testresume">Keep my testing plan</button>' : '<button class="btn-ghost sm danger" id="testcancel">Cancel testing plan</button>'}</div>` : ''}
+      <div class="plans">${plans.map((x) => `<div class="plan"><h3>${esc(x.name)}</h3><div class="price">${money(x.price_cents)}${x.type === 'test_monthly' ? ' <small>a month</small>' : ''}</div><p>${what(x)}</p>${x.blurb ? `<p class="fine">${esc(x.blurb)}</p>` : ''}
+        ${t.status && t.plan_id === x.id ? '<p class="current">Your plan</p>' : `<button class="btn wide" data-buy="${x.id}">${x.type === 'test_monthly' ? 'Subscribe' : 'Buy'}</button>`}</div>`).join('')}</div>`;
   }
 
   const views = {
@@ -570,6 +671,7 @@
           <div class="plans">${list('monthly').map((x) => `<div class="plan"><h3>${esc(x.name)}</h3><div class="price">${money(x.price_cents)} <small>one time</small></div><p>${num(x.credits)} credits</p><button class="btn wide" data-topup="${x.id}">Top up</button></div>`).join('')}</div></section>` : ''}
         ${list('monthly').length ? `<h2>Monthly plans</h2><p class="fine">Charged every month until you cancel. Unused monthly credits do not roll over (top-up credits do, while your plan is active). Switching charges the new plan now and replaces your monthly credits.</p><div class="plans">${list('monthly').map(plan).join('')}</div>` : ''}
         ${list('onetime').length ? `<h2>One-time packages</h2><div class="plans">${list('onetime').map(plan).join('')}</div>` : ''}
+        ${testingPlans(d)}
         ${p.payg_enabled ? `<section class="panel"><h2>Pay as you go</h2><p>Add money whenever you like, ${money(p.min)} or more. It becomes credits at ${p.rate}¢ each, and they do not expire.</p>
           <form id="topup"><label for="amount">Amount in dollars</label><div class="addline"><input id="amount" type="number" min="${p.min / 100}" max="5000" step="1" value="${p.min / 100}" required /><button class="btn" type="submit">Add money</button></div><p class="fine" id="gets"></p></form>
           <label class="check"><input type="checkbox" id="auto"${a.payg ? ' checked' : ''} /><span>Automatic top-up: if a message needs more credits than I have, charge my card ${money(Math.max(a.reload, p.min))} (more if the message needs it) and send.</span></label></section>` : ''}
@@ -579,6 +681,9 @@
       on('#addcard', 'click', () => addCard(again));
       on('[data-def]', 'click', async (b) => { await call('/cards/default', { id: b.dataset.def }); await again('Saved.'); });
       on('[data-rm]', 'click', async (b) => { if (!await confirmBox('Remove this card?', 'It will no longer be charged.', 'Remove', true)) return; await call('/cards/remove', { id: b.dataset.rm }); await again('Card removed.'); });
+      if (params?.get('testing') && $('#testing')) $('#testing').scrollIntoView();
+      if ($('#testcancel')) on('#testcancel', 'click', async () => { if (!await confirmBox('Cancel your testing plan?', 'It works until the paid month ends. There are no refunds.', 'Cancel plan', true)) return; await call('/testing/cancel', {}); await again('Your testing plan will not renew.'); });
+      if ($('#testresume')) on('#testresume', 'click', async () => { await call('/testing/resume', {}); await again('Your testing plan will renew.'); });
       const finish = async (r) => {
         if (r.client_secret) {
           const stripe = await stripeJs((await call('/cards/setup', {})).pk);
@@ -586,12 +691,13 @@
           if (res.error) throw new Error(res.error.message);
           r = await call('/buy/confirm', { payment_id: r.payment_id });
         }
-        await again(r.paid ? 'Thank you. Your credits are ready.' : 'Your payment is processing.');
+        await again(r.paid ? 'Thank you. It is ready.' : 'Your payment is processing.');
       };
       on('[data-buy]', 'click', async (b) => {
         const x = d.plans.find((y) => y.id === b.dataset.buy);
         if (!d.cards.length) throw new Error('Add a card first.');
-        if (!await confirmBox(`${x.type === 'monthly' ? 'Subscribe to' : 'Buy'} ${esc(x.name)}?`, `Your card is charged <b>${money(x.price_cents)}</b>${x.type === 'monthly' ? ' now and every month until you cancel' : ' once'}. Payments are non-refundable.`, `Pay ${money(x.price_cents)}`)) return;
+        const monthly = x.type === 'monthly' || x.type === 'test_monthly';
+        if (!await confirmBox(`${monthly ? 'Subscribe to' : 'Buy'} ${esc(x.name)}?`, `Your card is charged <b>${money(x.price_cents)}</b>${monthly ? ' now and every month until you cancel' : ' once'}. Payments are non-refundable.`, `Pay ${money(x.price_cents)}`)) return;
         await finish(await call('/buy', { plan_id: x.id, accept: true }));
       });
       on('[data-topup]', 'click', async (b) => {
@@ -639,6 +745,7 @@
       const upgrade = own ? '' : `<section class="panel upgrade"><h2>Forms need your own number</h2><p>Forms do not work on our shared number. Upgrade to a number of your own for <b>${price()} a month</b>. You can write your forms now and send them once the number is set up.</p>
         ${me.account.num_agreed ? '<p class="fine">We have your request and will set it up. We will be in touch by email.</p>' : '<div class="row"><button class="btn" id="getnumber">Get your own number</button></div>'}</section>`;
       frame('forms', `${title('Forms', 'Ask questions by text, one at a time, and collect the answers.', `<button class="btn" id="new">${icon('plus')}New form</button>`)}
+        ${switcher('forms')}
         ${upgrade}
         <p class="fine">Every text in a form uses credits: each question you send and each answer that comes back. Do not ask for health, card, bank or Social Security information: this service is not HIPAA compliant.</p>
         ${forms.length ? `<div class="cards">${forms.map((f) => `<article class="panel card"><h2 dir="auto">${esc(f.name)}</h2><p class="count"><b>${num(f.answered)}</b> answered · ${plural(f.questions.length, 'question')}</p>
@@ -650,27 +757,49 @@
       on('#getnumber', 'click', askNumber);
       on('[data-edit]', 'click', (b) => edit(forms.find((f) => f.id === b.dataset.edit)));
       on('[data-del]', 'click', async (b) => { if (!await confirmBox('Delete this form?', 'Its answers are deleted too.', 'Delete', true)) return; await call('/forms/delete', { id: b.dataset.del }); toast('Deleted.'); route(); });
-      on('[data-sendform]', 'click', async (b) => {
-        const f = forms.find((x) => x.id === b.dataset.sendform);
-        let picked;
-        const sent = await dialog({ title: `Send “${esc(f.name)}”`, ok: 'Next',
-          body: `${groups.length ? `<div class="picks">${groups.map((g) => `<label class="pickrow"><input type="checkbox" name="g_${g.id}" /><span dir="auto">${esc(g.name)}</span><small>${plural(g.members, 'person', 'people')}</small></label>`).join('')}</div>` : ''}
-            <label for="f-nums">Single numbers (optional, one per line)</label><textarea id="f-nums" name="numbers" rows="3"></textarea>
-            <label class="check"><input type="checkbox" name="consent" /><span>The numbers I typed agreed to get text messages from me.</span></label>
-            <p class="fine">Each person gets the first question now. Every question and every answer uses credits.</p>`,
-          submit: async (v) => {
-            const to = { groups: groups.filter((g) => v[`g_${g.id}`]).map((g) => g.id), numbers: v.numbers.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean) };
-            const bad = to.numbers.filter((x) => !phone10(x));
-            if (bad.length) throw new Error(`Not a US or Canada number: ${bad[0]}`);
-            const c = await call('/compose', { ...to, body: f.first });
-            if (!c.recipients) throw new Error('Choose a group with people in it, or add a number.');
-            if (to.numbers.length && !v.consent) throw new Error('Please tick that the numbers you typed agreed to get your texts.');
-            picked = { ...to, consent: !!v.consent, people: c.recipients, total: c.total };
-          } });
-        if (!sent || !await confirmBox('Send this form?', `<b>${plural(picked.people, 'person', 'people')}</b> get the first question now, using <b>${plural(picked.total, 'credit')}</b>. Each answer and next question uses more.`, 'Send now')) return;
-        await call('/forms/send', { groups: picked.groups, numbers: picked.numbers, consent: picked.consent, form_id: f.id });
-        toast('On its way.'); await loadMe(); header();
-      });
+      on('[data-sendform]', 'click', (b) => sendDialog(forms.find((x) => x.id === b.dataset.sendform), groups));
+    },
+
+    async tests(params) {
+      const n = seq, open = params.get('id');
+      if (open) {
+        const d = await call(`/forms/results?id=${encodeURIComponent(open)}`);
+        if (n !== seq) return;
+        const done = d.runs.filter((r) => r.status === 'done');
+        frame('forms', `${title(esc(d.form.name), `${plural(done.length, 'test')} submitted`, `<a class="btn-line" href="#tests">Back</a>`)}
+          ${done.length ? '<div class="row exports"><button class="btn sm" id="allpdf">All to PDF / print</button><button class="btn-line sm" id="allxlsx">All to Excel</button></div>' : ''}
+          ${d.runs.length ? d.runs.map((r) => `<article class="panel student"><header><div><h2 dir="auto">${esc(r.name || fmt(r.phone))}</h2><p class="fine">${fmt(r.phone)}${r.groups ? ' · ' + esc(r.groups) : ''} · ${date(r.at)}</p></div><p class="mark">${r.mark ? esc(r.mark) : STATE[r.status]}</p></header>
+            <details><summary>Answers</summary><ol class="answers">${d.form.questions.map((q, i) => `<li><b dir="auto">${esc(q)}</b><span dir="auto">${esc(r.answers[i] ?? '')}</span></li>`).join('')}</ol></details>
+            <div class="actions">${r.status === 'done' ? `<button class="btn sm" data-mark="${r.id}">${r.mark ? 'Change mark' : 'Mark'}</button>` : ''}<button class="btn-line sm" data-pdf="${r.id}">PDF / print</button><button class="btn-line sm" data-xlsx="${r.id}">Excel</button><button class="btn-ghost sm danger" data-rm="${r.id}">Delete</button></div></article>`).join('')
+            : empty('No students yet', 'Tests show up here as students take them.')}`);
+        const find = (id) => d.runs.find((r) => r.id === id);
+        if (done.length) {
+          on('#allpdf', 'click', async () => printTests(d.form, done));
+          on('#allxlsx', 'click', async () => window.ESXlsx.save(sheetRows(d.form, done), `${d.form.name} - all`));
+        }
+        on('[data-pdf]', 'click', async (b) => printTests(d.form, [find(b.dataset.pdf)]));
+        on('[data-xlsx]', 'click', async (b) => { const r = find(b.dataset.xlsx); window.ESXlsx.save(oneSheet(d.form, r), `${d.form.name} - ${r.name || fmt(r.phone)}`); });
+        on('[data-mark]', 'click', async (b) => { if (await markDialog(d.form, find(b.dataset.mark))) { await loadMe(); route(); } });
+        on('[data-rm]', 'click', async (b) => { if (!await confirmBox('Delete this student’s test?', 'Their answers and mark are deleted. They can then take the test again.', 'Delete', true)) return; await call('/forms/run-delete', { run_id: b.dataset.rm }); toast('Deleted.'); route(); });
+        return;
+      }
+      const [{ forms: tests }, { groups }] = await Promise.all([call('/forms?kind=test'), call('/groups')]);
+      if (n !== seq) return;
+      const own = me.account.own_number, left = testingLeft();
+      frame('forms', `${title('Tests', 'Students answer by text. You mark them here.', `<button class="btn" id="new">${icon('plus')}New test</button>`)}
+        ${switcher('tests')}
+        ${own ? '' : upgradeBox('Tests')}
+        <section class="panel"><h2>Testing plan</h2><p>${left || 'Testing is a paid feature. Choose a plan before your students start.'}</p><div class="row"><a class="btn-line sm" href="#billing?testing=1">${left ? 'Plans' : 'See plans'}</a></div></section>
+        <p class="fine">Every question and answer also uses credits. Do not collect health or other sensitive information. For students under 18 you need their parents’ permission.</p>
+        ${tests.length ? `<div class="cards">${tests.map((f) => `<article class="panel card"><h2 dir="auto">${esc(f.name)}</h2><p class="count"><b>${num(f.answered)}</b> submitted · ${plural(f.questions.length, 'question')}${f.unmarked ? ` · ${num(f.unmarked)} to mark` : ''}</p>
+          <p class="join${f.keyword && own ? '' : ' none'}">${f.keyword ? (own ? `Text <b>${esc(f.keyword)}</b> to ${fmt(own)}` : `Keyword <b>${esc(f.keyword)}</b> works once you have your own number`) : 'No keyword'}</p>
+          <div class="actions"><button class="btn sm" data-sendform="${f.id}"${own ? '' : ' disabled'}>Send</button><a class="btn-line sm" href="#tests?id=${f.id}">Results</a><button class="btn-line sm" data-edit="${f.id}">Edit</button><button class="btn-ghost sm danger" data-del="${f.id}">Delete</button></div></article>`).join('')}</div>`
+          : empty('No tests yet', 'Write the questions, then send the test or give students its keyword.')}`);
+      if ($('#getnumber')) on('#getnumber', 'click', askNumber);
+      on('#new', 'click', async () => { if (await formEditor(null, 'test')) { toast('Saved.'); route(); } });
+      on('[data-edit]', 'click', async (b) => { if (await formEditor(tests.find((f) => f.id === b.dataset.edit))) { toast('Saved.'); route(); } });
+      on('[data-del]', 'click', async (b) => { if (!await confirmBox('Delete this test?', 'All students’ answers and marks are deleted too.', 'Delete', true)) return; await call('/forms/delete', { id: b.dataset.del }); toast('Deleted.'); route(); });
+      on('[data-sendform]', 'click', (b) => sendDialog(tests.find((x) => x.id === b.dataset.sendform), groups));
     },
 
     async account() {

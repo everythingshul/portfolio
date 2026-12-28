@@ -7,7 +7,7 @@ const num = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null 
 // Questions saved before there were types are plain strings.
 export const parseQuestions = (json) => JSON.parse(json).map((q) => (typeof q === 'string' ? { q, type: 'short' } : q));
 
-export function cleanQuestions(list) {
+export function cleanQuestions(list, most = 10) {
   const out = (Array.isArray(list) ? list : []).map((x) => {
     const q = typeof x === 'string' ? { q: x } : x || {};
     const type = TYPES.includes(q.type) ? q.type : 'short';
@@ -35,7 +35,7 @@ export function cleanQuestions(list) {
     return r;
   }).filter(Boolean);
   if (!out.length) throw fail('Write at least one question.');
-  if (out.length > 10) throw fail('A form can have up to 10 questions.');
+  if (out.length > most) throw fail(`You can have up to ${most} questions.`);
   return out;
 }
 
@@ -47,7 +47,8 @@ export function askText(form, list, i) {
   const lines = [`${i === 0 && form.intro ? form.intro + ' ' : ''}${i + 1}/${list.length}) ${q.q}`];
   if (q.options) lines.push(...q.options.map((o, n) => `${n + 1}) ${o}`), ...(q.other ? ['Or type your own.'] : []));
   if (q.type === 'scale') lines.push(`Reply ${q.min} to ${q.max}${q.low || q.high ? ` (${q.min}${q.low ? ' = ' + q.low : ''}, ${q.max}${q.high ? ' = ' + q.high : ''})` : ''}.`);
-  const tail = [HINT[q.type], i === 0 ? 'Reply EXIT to leave.' : ''].filter(Boolean).join(' ');
+  const first = form.kind === 'test' ? 'Reply BACK to fix the question before. You can check your answers before you send the test. Reply EXIT to leave.' : 'Reply EXIT to leave.';
+  const tail = [HINT[q.type], i === 0 ? first : ''].filter(Boolean).join(' ');
   if (tail) lines.push(tail);
   return lines.join('\n');
 }

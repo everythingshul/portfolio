@@ -5,7 +5,7 @@ import * as bill from './billing.js';
 import { audienceSql, RESERVED } from './send.js';
 import { cleanRule, nextTime } from './repeat.js';
 
-export const TERMS_VERSION = '2026-12-28.2';
+export const TERMS_VERSION = '2026-12-28.3';
 const ZONE = 'America/New_York';   // Eastern, unless the account chooses another
 const zoneOk = (tz) => { try { return !!new Intl.DateTimeFormat('en-US', { timeZone: tz }) && /^[A-Za-z_]+(\/[A-Za-z_+\-0-9]+)+$/.test(tz); } catch { return false; } };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -163,7 +163,9 @@ async function createBroadcast(env, a, b) {
 async function sendForm(env, a, b) {
   const f = await forms.formForSend(env, a, b.form_id);
   const { id: bid } = await createBroadcast(env, a, { groups: b.groups, numbers: b.numbers, consent: b.consent, body: forms.question(f, 0) });
-  await run(env, 'UPDATE broadcasts SET form_id = ? WHERE id = ?', f.id, bid);
+  // A test is taken once, so sending it again skips the students who already have it.
+  await run(env, `UPDATE broadcasts SET form_id = ?, targets = json_set(targets, '$.x', json(?)) WHERE id = ?`, f.id,
+    JSON.stringify(f.kind === 'test' ? (await all(env, 'SELECT phone FROM form_runs WHERE form_id = ?', f.id)).map((r) => r.phone) : []), bid);
   return { id: bid };
 }
 
@@ -190,7 +192,8 @@ export async function portalRoutes(env, request, a, path, url, b) {
     return { account: { email: a.email, name: a.name, org: a.org, verified: !!a.verified, status: a.status, monthly: a.monthly_credits, purchased: a.purchased_credits, topup: a.topup_credits, tz: a.tz || ZONE, sms_topup: !!a.sms_topup,
       own_number: activeNumber(a), num_status: a.num_status, num_until: a.num_until, num_agreed: !!a.num_agreed, payg: !!a.payg, reload: a.reload_cents,
       plan_id: a.plan_id, plan: a.plan_name, price: a.sub_price, sub_status: a.sub_status, period_end: a.period_end }, counts,
-      number: activeNumber(a) || s.sms_number, number_cents: NUMBER_CENTS, trusted: await all(env, 'SELECT phone, name FROM trusted WHERE account_id = ? ORDER BY created', a.id),
+      number: activeNumber(a) || s.sms_number, number_cents: NUMBER_CENTS,
+      testing: { status: a.test_status, until: a.test_until, plan: a.test_plan_name, plan_id: a.test_plan_id, price: a.test_price, students: a.test_students, tests: a.test_tests }, trusted: await all(env, 'SELECT phone, name FROM trusted WHERE account_id = ? ORDER BY created', a.id),
       pricing: { payg_enabled: s.payg_enabled === '1', rate: Number(s.payg_rate_cents), min: Number(s.topup_min_cents), mms: Number(s.mms_credits), gsm: Number(s.gsm_chars), uni: Number(s.uni_chars) } };
   }
   if (path === '/resend') { await limit(env, 'verify:' + a.id, 3, 36e5); await sendVerify(env, a); return { ok: true }; }
@@ -261,7 +264,11 @@ export async function portalRoutes(env, request, a, path, url, b) {
     if (!ok) throw fail('We could not send it. Please email us instead.', 502);
     return { ok: true };
   }
-  if (get && path === '/forms') return forms.listForms(env, a);
+  if (get && path === '/forms') return forms.listForms(env, a, url.searchParams.get('kind') === 'test' ? 'test' : 'form');
+  if (path === '/forms/mark') return forms.markRun(env, a, b);
+  if (path === '/forms/run-delete') return forms.deleteRun(env, a, b);
+  if (path === '/testing/cancel') { await run(env, `UPDATE accounts SET test_status = 'canceling' WHERE id = ? AND test_status IS NOT NULL`, a.id); return { ok: true }; }
+  if (path === '/testing/resume') { await run(env, `UPDATE accounts SET test_status = 'active' WHERE id = ? AND test_status = 'canceling'`, a.id); return { ok: true }; }
   if (get && path === '/forms/results') return forms.results(env, a, url.searchParams.get('id'));
   if (path === '/forms/save') return forms.saveForm(env, a, b, RESERVED);
   if (path === '/forms/delete') return forms.deleteForm(env, a, b);

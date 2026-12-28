@@ -27,7 +27,8 @@ export async function adminRoutes(env, method, path, url, b) {
   }
   if (path === '/admin/plans' && method === 'GET') return { plans: await all(env, 'SELECT * FROM plans ORDER BY type, sort, price_cents') };
   if (path === '/admin/plans') {
-    const p = [b.type === 'monthly' ? 'monthly' : 'onetime', oneLine(b.name, 40), int(b.price_cents, 50, 1e8, 'price'), int(b.credits, 1, 1e8, 'credits'), oneLine(b.blurb, 120), b.active ? 1 : 0, int(b.sort || 0, 0, 1000, 'order')];
+    const type = ['monthly', 'onetime', 'test_monthly', 'test_students', 'test_tests'].includes(b.type) ? b.type : 'onetime';
+    const p = [type, oneLine(b.name, 40), int(b.price_cents, 50, 1e8, 'price'), type === 'test_monthly' ? 0 : int(b.credits, 1, 1e8, type === 'test_students' ? 'number of students' : type === 'test_tests' ? 'number of tests' : 'credits'), oneLine(b.blurb, 120), b.active ? 1 : 0, int(b.sort || 0, 0, 1000, 'order')];
     if (!p[1]) throw fail('Name the package.');
     // Price changes apply to new sign-ups; people already subscribed keep their price.
     if (b.id) await run(env, 'UPDATE plans SET type=?, name=?, price_cents=?, credits=?, blurb=?, active=?, sort=? WHERE id=?', ...p, b.id);

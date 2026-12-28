@@ -58,7 +58,7 @@ export async function setDefaultCard(env, a, pm) {
 export async function removeCard(env, a, pm) {
   await ownCard(env, a, pm);
   const left = (await listCards(env, a)).filter((c) => c.id !== pm);
-  if (!left.length && (a.payg || a.sub_status === 'active' || a.num_status === 'active')) throw fail('Keep at least one card while you have a monthly plan, your own number or automatic top-up.');
+  if (!left.length && (a.payg || a.sub_status === 'active' || a.num_status === 'active' || a.test_status === 'active')) throw fail('Keep at least one card while you have a monthly plan, your own number or automatic top-up.');
   await stripe(env, `/payment_methods/${pm}/detach`, {});
   if (a.default_pm === pm) await run(env, 'UPDATE accounts SET default_pm = ? WHERE id = ?', left[0]?.id || null, a.id);
   return { ok: true };
@@ -87,13 +87,20 @@ export async function fulfill(env, payId) {
     const renewal = !!a.num_status && a.num_until <= now + 36e5 && a.num_until > now - 7 * 864e5;
     q.push(stmt(env, `UPDATE accounts SET num_status = CASE WHEN ? = 1 AND num_status = 'canceling' THEN 'canceling' ELSE 'active' END, num_until = ?, num_fails = 0, num_retry = 0 WHERE id = ? AND ${pending}`,
       renewal ? 1 : 0, addMonth(renewal ? a.num_until : now), p.account_id, p.id));
+  } else if (p.kind === 'test_sub') {
+    const a = await first(env, 'SELECT * FROM accounts WHERE id = ?', p.account_id);
+    const renewal = a.test_plan_id === p.plan_id && a.test_status && a.test_until <= now + 36e5 && a.test_until > now - 7 * 864e5;
+    q.push(stmt(env, `UPDATE accounts SET test_plan_id = ?, test_plan_name = ?, test_price = ?, test_status = CASE WHEN ? = 1 AND test_status = 'canceling' THEN 'canceling' ELSE 'active' END, test_until = ?, test_fails = 0, test_retry = 0 WHERE id = ? AND ${pending}`,
+      p.plan_id, p.plan_name, p.amount_cents, renewal ? 1 : 0, addMonth(renewal ? a.test_until : now), p.account_id, p.id));
+  } else if (p.kind === 'test_students' || p.kind === 'test_tests') {
+    q.push(stmt(env, `UPDATE accounts SET ${p.kind} = ${p.kind} + ? WHERE id = ? AND ${pending}`, p.credits, p.account_id, p.id));
   } else if (p.kind === 'subscription') {
     const a = await first(env, 'SELECT * FROM accounts WHERE id = ?', p.account_id);
     const renewal = a.plan_id === p.plan_id && a.sub_status && a.period_end && a.period_end <= now + 36e5 && a.period_end > now - 7 * 864e5;
     q.push(stmt(env, `UPDATE accounts SET monthly_credits = ?, plan_id = ?, plan_name = ?, sub_price = ?, sub_credits = ?, sub_status = CASE WHEN ? = 1 AND sub_status = 'canceling' THEN 'canceling' ELSE 'active' END, period_end = ?, sub_fails = 0, sub_retry = 0 WHERE id = ? AND ${pending}`,
       p.credits, p.plan_id, p.plan_name, p.amount_cents, p.credits, renewal ? 1 : 0, addMonth(renewal ? a.period_end : now), p.account_id, p.id));
   }
-  if (p.credits) q.push(stmt(env, `INSERT INTO ledger (account_id, delta, reason, at) SELECT ?, ?, ?, ? WHERE ${pending}`, p.account_id, p.credits, p.description, now, p.id));
+  if (p.credits && !p.kind.startsWith('test_')) q.push(stmt(env, `INSERT INTO ledger (account_id, delta, reason, at) SELECT ?, ?, ?, ? WHERE ${pending}`, p.account_id, p.credits, p.description, now, p.id));
   q.push(stmt(env, `UPDATE payments SET status = 'paid', params = NULL WHERE id = ? AND status = 'pending'`, p.id));
   await env.DB.batch(q);
   const a = await first(env, 'SELECT email FROM accounts WHERE id = ?', p.account_id);
@@ -144,6 +151,12 @@ export async function buy(env, a, b) {
     if (a.sub_status !== 'active' && a.sub_status !== 'canceling') throw fail('Top-ups are for accounts with an active monthly plan.');
     return charge(env, a, { kind: 'plan_topup', amount: p.price_cents, credits: p.credits, planId: p.id, planName: p.name, pm: b.card, offSession: b.offSession,
       description: `One-time top-up: ${p.name}, ${p.credits.toLocaleString('en-US')} credits` });
+  }
+  if (p.type.startsWith('test_')) {
+    if (p.type === 'test_monthly' && a.test_plan_id === p.id && a.test_status) throw fail('You are already on this testing plan.');
+    const kind = p.type === 'test_monthly' ? 'test_sub' : p.type;
+    return charge(env, a, { kind, amount: p.price_cents, credits: kind === 'test_sub' ? 0 : p.credits, planId: p.id, planName: p.name, pm: b.card,
+      description: kind === 'test_sub' ? `${p.name}, testing for one month` : `${p.name}: testing for ${p.credits.toLocaleString('en-US')} ${kind === 'test_students' ? 'students' : 'tests'}` });
   }
   const monthly = p.type === 'monthly';
   if (monthly && a.plan_id === p.id && (a.sub_status === 'active' || a.sub_status === 'canceling')) throw fail(a.sub_status === 'active' ? 'You are already on this plan.' : 'You are already on this plan. Press Resume to keep it.');
@@ -268,6 +281,7 @@ export async function billingJobs(env) {
     }
   }
   if (!a && await renewNumber(env, now)) worked = true;
+  else if (!a && await renewTesting(env, now)) worked = true;
   await run(env, 'DELETE FROM attempts WHERE at < ?', now - 864e5);
   await run(env, 'DELETE FROM tokens WHERE expires < ?', now);
   return worked;
@@ -306,6 +320,42 @@ export async function numberDeclined(env, a, why) {
   await email(env, env.ADMIN_EMAIL, `Number payment failed: ${a.org}`, [`${a.org}'s own number (${a.own_number}) is off after two declined charges. ${why}`, 'Press Charge $4.99 under Accounts when their card is sorted out.'], null, a.email);
   return true;
 }
+// A monthly testing plan renews the same way as a number: a declined card gets one more try, then it stops.
+async function renewTesting(env, now) {
+  const a = await first(env, `SELECT * FROM accounts a WHERE test_status IS NOT NULL AND test_until <= ? AND test_retry <= ?
+    AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.account_id = a.id AND p.kind = 'test_sub' AND p.status = 'pending') LIMIT 1`, now, now);
+  if (!a) return false;
+  const stop = () => run(env, 'UPDATE accounts SET test_status = NULL, test_plan_id = NULL, test_plan_name = NULL, test_fails = 0, test_retry = 0 WHERE id = ?', a.id);
+  if (a.test_status === 'canceling' || a.status !== 'active') { await stop(); return true; }
+  await run(env, 'UPDATE accounts SET test_retry = ? WHERE id = ?', now + RETRY, a.id);
+  try { await charge(env, a, { kind: 'test_sub', amount: a.test_price, planId: a.test_plan_id, planName: a.test_plan_name, offSession: true, description: `${a.test_plan_name}, testing for one month` }); }
+  catch (e) {
+    if (e.status !== 402) { console.error('testing renewal', e.message); return true; }
+    if (!a.test_fails) await run(env, `UPDATE accounts SET test_fails = 1, test_status = 'past_due' WHERE id = ?`, a.id);
+    else {
+      await stop();
+      await email(env, a.email, 'Your testing plan has stopped', [`We could not charge your card, after two tries. ${e.message}`, 'Your tests and results are kept. Update your card and choose a plan to start again.'], { label: 'Update card', url: `${env.SITE_URL}/sms/portal/#billing` });
+    }
+  }
+  return true;
+}
+// Whether n more students may take this test, using it up unless only asking. A monthly plan covers everything;
+// otherwise a test from a per-test pack covers the whole test, and failing that each student uses one from a per-student pack.
+export async function takeSeats(env, a, f, n, ask = false) {
+  const now = await first(env, 'SELECT a.test_status, a.test_tests, a.test_students, f.paid FROM accounts a, forms f WHERE a.id = ? AND f.id = ?', a.id, f.id);
+  if (!now) return false;
+  if (['active', 'canceling'].includes(now.test_status) || now.paid || n < 1) return true;
+  if (now.test_tests > 0) {
+    if (ask) return true;
+    const used = await run(env, 'UPDATE accounts SET test_tests = test_tests - 1 WHERE id = ? AND test_tests > 0', a.id);
+    if (used.meta.changes) await run(env, 'UPDATE forms SET paid = 1 WHERE id = ?', f.id);
+    return !!used.meta.changes;
+  }
+  if (now.test_students < n) return false;
+  if (ask) return true;
+  return !!(await run(env, 'UPDATE accounts SET test_students = test_students - ? WHERE id = ? AND test_students >= ?', n, a.id, n)).meta.changes;
+}
 // When the next retry is due, so the queue can wake for it.
-export const nextRetry = async (env) => (await first(env, `SELECT MIN(num_retry) t FROM accounts a WHERE num_status IN ('retry','past_due') AND num_retry > 0
-  AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.account_id = a.id AND p.kind = 'number' AND p.status = 'pending')`))?.t || 0;
+export const nextRetry = async (env) => (await first(env, `SELECT MIN(t) t FROM (
+  SELECT num_retry t FROM accounts a WHERE num_status IN ('retry','past_due') AND num_retry > 0 AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.account_id = a.id AND p.kind = 'number' AND p.status = 'pending')
+  UNION ALL SELECT test_retry t FROM accounts a WHERE test_status = 'past_due' AND test_retry > 0 AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.account_id = a.id AND p.kind = 'test_sub' AND p.status = 'pending'))`))?.t || 0;

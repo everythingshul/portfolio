@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS accounts (
   plan_id TEXT, plan_name TEXT, sub_price INTEGER, sub_credits INTEGER, sub_status TEXT, period_end INTEGER, sub_fails INTEGER NOT NULL DEFAULT 0, sub_retry INTEGER NOT NULL DEFAULT 0,
   terms_version TEXT, terms_at INTEGER, terms_ip TEXT, created INTEGER NOT NULL,
   tz TEXT, topup_credits INTEGER NOT NULL DEFAULT 0, sms_topup INTEGER NOT NULL DEFAULT 1,
-  own_number TEXT, num_status TEXT, num_until INTEGER, num_fails INTEGER NOT NULL DEFAULT 0, num_retry INTEGER NOT NULL DEFAULT 0, num_agreed INTEGER);
+  own_number TEXT, num_status TEXT, num_until INTEGER, num_fails INTEGER NOT NULL DEFAULT 0, num_retry INTEGER NOT NULL DEFAULT 0, num_agreed INTEGER,
+  test_status TEXT, test_until INTEGER, test_plan_id TEXT, test_plan_name TEXT, test_price INTEGER, test_fails INTEGER NOT NULL DEFAULT 0, test_retry INTEGER NOT NULL DEFAULT 0, test_students INTEGER NOT NULL DEFAULT 0, test_tests INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, account_id TEXT NOT NULL, kind TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS attempts (k TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS attempts_k ON attempts (k, at);
@@ -40,8 +41,8 @@ CREATE TABLE IF NOT EXISTS drafts (phone TEXT PRIMARY KEY, account_id TEXT NOT N
 -- A top-up being asked for by text: which one was picked and on which card, until they confirm with the amount and last four digits.
 CREATE TABLE IF NOT EXISTS sms_topups (phone TEXT PRIMARY KEY, account_id TEXT NOT NULL, choices TEXT, plan_id TEXT, price_cents INTEGER, card_id TEXT, last4 TEXT, tries INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);
 -- Forms by text (accounts with their own number), and each person's way through one.
-CREATE TABLE IF NOT EXISTS forms (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, name TEXT NOT NULL, keyword TEXT, intro TEXT, done_msg TEXT, questions TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS form_runs (id TEXT PRIMARY KEY, form_id TEXT NOT NULL, account_id TEXT NOT NULL, phone TEXT NOT NULL, step INTEGER NOT NULL DEFAULT 0, answers TEXT NOT NULL, status TEXT NOT NULL, started INTEGER NOT NULL, at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS forms (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, name TEXT NOT NULL, keyword TEXT, intro TEXT, done_msg TEXT, questions TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'form', mark_msg TEXT, paid INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS form_runs (id TEXT PRIMARY KEY, form_id TEXT NOT NULL, account_id TEXT NOT NULL, phone TEXT NOT NULL, step INTEGER NOT NULL DEFAULT 0, answers TEXT NOT NULL, status TEXT NOT NULL, started INTEGER NOT NULL, at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, name TEXT, edit INTEGER NOT NULL DEFAULT 0, mark TEXT, mark_note TEXT, marked INTEGER, mark_sent INTEGER);
 CREATE INDEX IF NOT EXISTS form_runs_p ON form_runs (account_id, phone, status);
 CREATE INDEX IF NOT EXISTS form_runs_f ON form_runs (form_id, started);
 CREATE INDEX IF NOT EXISTS messages_who ON messages (account_id, phone);

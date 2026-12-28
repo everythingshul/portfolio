@@ -1,7 +1,7 @@
 // The send queue (run by the Durable Object in index.js) and the incoming-text webhook.
 import { id, all, first, run, stmt, settings, phone10, fullText, creditsFor, clean, oneLine, fail, email, safeEqual, hex, activeNumber, signed } from './lib.js';
 import { handleForm, openRun } from './forms.js';
-import { reserve, refund } from './billing.js';
+import { reserve, takeSeats, refund } from './billing.js';
 import { handleSender, sentText } from './bytext.js';
 import { nextTime } from './repeat.js';
 
@@ -12,7 +12,8 @@ const PER_RUN = 20;   // free plan: at most 50 outside calls per run
 export const audienceSql = `SELECT c.phone AS phone FROM members m JOIN contacts c ON c.id = m.contact_id JOIN groups g ON g.id = m.group_id
   WHERE g.account_id = ?1 AND c.account_id = ?1 AND g.id IN (SELECT value FROM json_each(?2, '$.g'))
   AND c.phone NOT IN (SELECT phone FROM optouts) AND NOT EXISTS (SELECT 1 FROM group_blocks b WHERE b.group_id = g.id AND b.phone = c.phone)
-  UNION SELECT value AS phone FROM json_each(?2, '$.n') WHERE value NOT IN (SELECT phone FROM optouts)`;
+  UNION SELECT value AS phone FROM json_each(?2, '$.n') WHERE value NOT IN (SELECT phone FROM optouts)
+  EXCEPT SELECT value AS phone FROM json_each(?2, '$.x')`;   // x: left out (students who already have a test)
 
 async function start(env, b) {
   b.send_at_due = b.send_at;
@@ -35,7 +36,11 @@ async function start(env, b) {
     const sender = activeNumber(a) || null;
     if (b.form_id && !sender) throw fail('Forms need your own number. You were not charged.');
     const text = fullText(a.org, b.body), each = creditsFor(s, text, b.image_url);
+    const form = b.form_id ? await first(env, 'SELECT * FROM forms WHERE id = ? AND account_id = ?', b.form_id, a.id) : null;
+    if (b.form_id && !form) throw fail('That form was deleted. You were not charged.');
+    if (form?.kind === 'test' && !await takeSeats(env, a, form, n, true)) throw fail(`Your testing plan does not cover ${n} ${n === 1 ? 'student' : 'students'}. You were not charged.`, 402);
     const from = await reserve(env, a.id, n * each + b.fee, `Sent to ${n} ${n === 1 ? 'person' : 'people'}, ${each} each${b.fee ? `, plus ${b.fee} for texting it in` : ''}: “${b.body.length > 40 ? b.body.slice(0, 40) + '…' : b.body}”`);
+    if (form?.kind === 'test') await takeSeats(env, a, form, n);
     await env.DB.batch([
       stmt(env, `UPDATE broadcasts SET status = 'sending', recipients = ?, credits_each = ?, from_monthly = ?, from_topup = ?, from_purchased = ?, period_end = ? WHERE id = ?`, n, each, from.monthly, from.topup, from.purchased, from.period_end, b.id),
       ...(b.reply_to ? [stmt(env, 'INSERT INTO messages (phone, body, sender) VALUES (?, ?, ?)', b.reply_to, sentText(b.group_name, n * each + b.fee), sender)] : []),
@@ -107,7 +112,7 @@ export async function tick(env) {
 
 /* ---------------- incoming texts ---------------- */
 const STOP = ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT'];
-export const RESERVED = [...STOP, 'START', 'UNSTOP', 'YES', 'NO', 'HELP', 'INFO', 'JOIN', 'TOPUP', 'PAY', 'SEND', 'EXIT'];
+export const RESERVED = [...STOP, 'START', 'UNSTOP', 'YES', 'NO', 'HELP', 'INFO', 'JOIN', 'TOPUP', 'PAY', 'SEND', 'EXIT', 'BACK', 'SUBMIT', 'CONFIRM'];
 
 const reply = (env, phone, text) => run(env, 'INSERT INTO messages (phone, body) VALUES (?, ?)', phone, text);
 
@@ -197,7 +202,7 @@ export async function webhook(env, request) {
   if (!ins.meta.changes) return { ok: true, repeat: true };
   // Never let one phone run up automatic replies.
   const recent = (await first(env, 'SELECT COUNT(*) c FROM inbound WHERE from_phone = ? AND at > ?', from, Date.now() - 36e5)).c;
-  const most = (await first(env, 'SELECT 1 x FROM trusted WHERE phone = ?', from)) || (owner && await openRun(env, owner.id, from)) ? 60 : 10;
+  const most = (await first(env, 'SELECT 1 x FROM trusted WHERE phone = ?', from)) || (owner && await openRun(env, owner.id, from)) ? 120 : 10;
   const media = (Array.isArray(m.mediaUrl) ? m.mediaUrl : [m.mediaUrl]).find((u) => /^https:\/\//.test(u || '')) || '';
   const before = (await first(env, 'SELECT COALESCE(MAX(id), 0) n FROM messages')).n;
   const action = !us || recent > most && !STOP.includes(body.trim().toUpperCase()) ? '' : await handleText(env, from, body, oneLine(media, 1000), !!m.isVoiceNote, owner);
