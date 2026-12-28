@@ -315,4 +315,9 @@ dialog.builder { width: min(560px, calc(100vw - 20px)); }
   #printout footer img { height: 11mm; width: auto; }
 }
 
-.aibox textarea { width: 100%; }
+.aibox { display: grid; grid-template-columns: auto 1fr; gap: 10px 12px; align-items: center; border-color: rgba(37, 169, 234, .55); background: linear-gradient(135deg, rgba(37, 169, 234, .14), rgba(167, 139, 250, .1)); }
+.aibox .spark svg { display: block; width: 34px; height: 34px; animation: spark 2.8s ease-in-out infinite; }
+.aibox label { margin: 0; font-weight: 600; font-size: 1.02rem; }
+.aibox textarea, .aibox .actions { grid-column: 1 / -1; width: 100%; margin: 0; }
+@keyframes spark { 50% { transform: scale(1.14) rotate(8deg); } }
+@media (prefers-reduced-motion: reduce) { .aibox .spark svg { animation: none; } }

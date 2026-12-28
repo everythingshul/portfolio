@@ -250,7 +250,7 @@
         <label>What the nudge says<textarea name="nudge_msg" rows="2" maxlength="300" dir="auto">${esc(f?.nudge_msg || '')}</textarea></label>${hint('One reminder to each student who has not submitted, counted from when the test was sent to them (or from the start). We add “Reply START TEST to take it.” Uses credits.')}</fieldset>`;
     const done = dialog({ title: f ? `Edit ${kind}` : `New ${kind}`, ok: f ? 'Save' : `Create ${kind}`,
       submit: (v) => call('/forms/save', { ...(test ? { opens: when.opens || null, closes: when.closes || null, nudge_mins: Math.round((Number(v.nudge_n) || 0) * Number(v.nudge_unit)), nudge_msg: v.nudge_msg } : { notify: !!v.notify, lang: v.lang }), kind, id: f?.id, name: v.name, keyword: v.keyword, intro: v.intro, done_msg: v.done_msg, questions: list.map((q) => ({ ...q, options: (q.options || []).filter((o) => o.trim()) })) }),
-      body: (!test && !f && me.ai ? '<fieldset class="qcard aibox"><legend>Create with AI</legend><label>What is the form for? Write in English, Hebrew or Yiddish.<textarea id="aiabout" rows="3" maxlength="1500" dir="auto" placeholder="Bus change requests: parent and child name, new drop-off address, and for how long"></textarea></label><div class="actions"><button type="button" class="btn sm" id="aigo">Write it for me</button></div><p class="fine">Claude writes a first draft below. Check it, change what you like, then create the form.</p></fieldset>' : '') +
+      body: (!test && !f && me.ai ? '<div class="qcard aibox"><span class="spark"><svg viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="spk" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6fd0ff"/><stop offset=".55" stop-color="#25a9ea"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs><path fill="url(#spk)" d="M10 3l1.9 5.6L17.5 10.500l-5.600 1.900L10 18l-1.900-5.600L2.500 10.500l5.600-1.900zM18.500 14l.9 2.600 2.600.9-2.600.9-.9 2.600-.9-2.600-2.600-.9 2.600-.9zM18.500 2l.7 1.800 1.800.7-1.800.7-.7 1.800-.7-1.800L16 4.500l1.800-.7z"/></svg></span><label for="aiabout">Describe me your form and I’ll build you a draft.</label><textarea id="aiabout" rows="3" maxlength="1500" dir="auto" placeholder="Bus change requests: parent and child name, new drop-off address, and for how long"></textarea><div class="actions"><button type="button" class="btn sm" id="aigo">Build my draft</button></div></div>' : '') +
         field('name', test ? 'Test name (students see it with their mark)' : 'Form name (only you see it)', 'text', `required maxlength="60" dir="auto" value="${esc(f?.name || '')}"`) +
         field('keyword', 'Keyword people text to start it (optional)', 'text', `maxlength="20" value="${esc(f?.keyword || '')}" style="text-transform:uppercase"`) +
         field('intro', 'Opening words (optional)', 'text', `maxlength="160" dir="auto" value="${esc(f?.intro || '')}"`) +
@@ -264,14 +264,14 @@
     box.querySelector('#aigo')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget, about = box.querySelector('#aiabout').value.trim();
       if (!about) { toast('Say what the form is for.', true); return; }
-      btn.disabled = true; btn.textContent = 'Writing…';
+      btn.disabled = true; btn.textContent = 'Building…';
       try {
         const { draft } = await call('/forms/draft', { description: about });
         for (const k of ['name', 'keyword', 'intro', 'done_msg', 'lang']) box.querySelector(`[name="${k}"]`).value = draft[k] || '';
         list.splice(0, list.length, ...draft.questions);
         draw();
       } catch (err) { toast(err.message, true); }
-      btn.disabled = false; btn.textContent = 'Write it again';
+      btn.disabled = false; btn.textContent = 'Build it again';
     });
     qs.addEventListener('input', (e) => {
       const el = e.target, q = list[el.dataset.q], k = el.dataset.k;

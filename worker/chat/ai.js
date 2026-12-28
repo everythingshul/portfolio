@@ -73,7 +73,7 @@ async function knowledge(env) {
         + (d.payg ? `\nPay as you go: ${d.payg.rate} cents a credit, ${money(d.payg.min)} minimum` : '') + `\nFree credits to start: ${d.free}\nOwn number: $4.99 a month\nTexting number: ${d.number}`;
     }
   } catch { /* the pages still say what is offered */ }
-  const extra = 'TEXTING PORTAL HOW-TO\nForms: Forms tab, New form. "Create with AI" drafts it from a description in English, Hebrew or Yiddish. Each form can email the owner every time it is filled out. Forms and tests need your own number.';
+  const extra = 'TEXTING PORTAL HOW-TO\nForms: Forms tab, New form. the box at the top builds a draft from a description in English, Hebrew or Yiddish. Each form can email the owner every time it is filled out. Forms and tests need your own number.';
   const text = [...pages, prices, extra].filter(Boolean).join('\n\n');
   if (pages.every(Boolean)) facts = { at: Date.now(), text };
   return text;
