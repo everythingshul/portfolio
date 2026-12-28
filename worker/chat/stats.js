@@ -3,7 +3,7 @@
 //   GET  /admin/stats?...        the dashboard numbers (password protected, used by /admin/)
 //   GET  /admin/stats/live       who is on the site right now
 //   GET  /admin/stats/session    one visit, step by step
-//   GET  /admin/stats/export     raw sessions/events as CSV
+//   GET  /admin/stats/export     raw sessions/events as Excel
 //   POST /admin/stats/reset      delete everything
 //   scheduled(): daily cleanup of old data, weekly summary email
 // Stored in the STATS D1 database (see schema.sql). No IPs, names or cookies are ever stored.

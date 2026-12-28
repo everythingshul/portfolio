@@ -252,6 +252,8 @@ and footer.
 
 11. **Group texting** (`/sms/`, `/sms/portal/`, `/sms/admin/`): its own Worker `worker/sms/` (D1 `everythingshul-sms`, one Durable Object, free plan) sending through SimpleSender from one shared number. It borrows Stripe, Brevo and the admin password from the chat Worker through `worker/chat/shared.js` (service binding), so deploy the chat Worker first. Public pages come from `tools/build_sms.py`; tests are `node tools/test-sms.mjs`; setup and rules are in worker/sms/README.md. The header button (`.sms-cta` in `tools/build.py`) is a blue outline the owner chose after rejecting a pulsing amber one; it says "Start free!", so keep free signup credits above zero or change the words. The `/sms` pages use the same dark colors with more contrast (top of `sms.css`): the owner found the original hard to read and disliked a light version. The owner first wanted payments online only, then asked for top-ups by text on the saved card (amount and last four digits typed back to confirm).
 
+**Spreadsheets:** every import and export is Excel (.xlsx), never CSV (owner's rule).
+
 ## Deploying
 
 Static site, zero config. The pages are generated with python3 tools/build.py but committed, so hosting needs no build.

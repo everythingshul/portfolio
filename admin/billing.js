@@ -480,7 +480,7 @@
     el.querySelectorAll('[data-cust]').forEach((t) => t.addEventListener('click', () => goCust(t.dataset.cust)));
   };
 
-  /* ------------------------------------------------------------------ import (Wix or any CSV) */
+  /* ------------------------------------------------------------------ import (Wix or any spreadsheet, as Excel) */
   const FIELDS = {
     customers: [
       ['name', 'Full name', ['name', 'full name', 'contact name', 'customer', 'customer name', 'client']], ['first_name', 'First name', ['first name', 'firstname', 'first']], ['last_name', 'Last name', ['last name', 'lastname', 'last', 'surname']],
@@ -513,9 +513,9 @@
   VIEW.import = async (el, kind) => {
     kind = kind || 'invoices';
     el.innerHTML = `<div class="acard"><h3>Import from Wix or any spreadsheet</h3>
-      <p class="anote">Bring over your customers and past invoices. In Wix, export your contacts and your invoices to CSV files, then upload them here. Import customers first, then invoices. Nothing is sent to anyone, and re-importing is safe: customers and invoice numbers that already exist are skipped.</p>
+      <p class="anote">Bring over your customers and past invoices. In Wix, export your contacts and your invoices, open each in Excel and save it as an Excel file (.xlsx), then upload them here. Import customers first, then invoices. Nothing is sent to anyone, and re-importing is safe: customers and invoice numbers that already exist are skipped.</p>
       <div class="chips" id="im-kind"><button class="chip${kind === 'customers' ? ' on' : ''}" data-k="customers">1. Customers</button><button class="chip${kind === 'invoices' ? ' on' : ''}" data-k="invoices">2. Invoices</button></div>
-      <div class="drop" id="im-drop"><input type="file" id="im-file" accept=".csv,.txt,text/csv"><p><strong>Choose a CSV file</strong> or drop it here</p></div><div id="im-work"></div></div>`;
+      <div class="drop" id="im-drop"><input type="file" id="im-file" accept=".xlsx"><p><strong>Choose an Excel file (.xlsx)</strong> or drop it here</p></div><div id="im-work"></div></div>`;
     $('im-kind').addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b) VIEW.import(el, b.dataset.k); });
     const drop = $('im-drop');
     ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
@@ -523,9 +523,11 @@
     drop.addEventListener('drop', (e) => { if (e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0]); });
     $('im-file').addEventListener('change', (e) => { if (e.target.files[0]) readFile(e.target.files[0]); });
     function readFile(file) {
-      const fr = new FileReader();
-      fr.onload = () => { const rows = U.csvParse(fr.result); if (rows.length < 2) { $('im-work').innerHTML = '<div class="notice bad">That file looks empty, or it is not a CSV.</div>'; return; } mapStep(file.name, rows); };
-      fr.readAsText(file);
+      window.ESXlsx.read(file).then((rows) => {
+        if (rows.length < 2) throw new Error('That file looks empty.');
+        const wide = Math.max(...rows.map((r) => r.length));
+        mapStep(file.name, rows.map((r) => Array.from({ length: wide }, (_, i) => r[i] ?? '')));
+      }).catch((e) => { $('im-work').innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; });
     }
     function mapStep(name, rows) {
       const header = rows[0].map((h) => h.trim()); const data = rows.slice(1);

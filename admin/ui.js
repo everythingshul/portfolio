@@ -56,27 +56,8 @@
     m.el.querySelector('[data-yes]').focus();
   });
 
-  const csvParse = (text) => {
-    // Handles quotes, escaped quotes, a BOM, and commas, semicolons or tabs between columns.
-    text = String(text).replace(/^﻿/, '');
-    const first = text.split(/\r?\n/, 1)[0] || '';
-    const delim = [',', ';', '\t'].map((d) => [d, first.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
-    const rows = []; let row = [], cell = '', q = false;
-    for (let i = 0; i < text.length; i++) {
-      const ch = text[i];
-      if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; }
-      else if (ch === '"') q = true;
-      else if (ch === delim) { row.push(cell); cell = ''; }
-      else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); cell = ''; if (row.some((c) => c !== '')) rows.push(row); row = []; }
-      else cell += ch;
-    }
-    row.push(cell); if (row.some((c) => c !== '')) rows.push(row);
-    // ="text" is how spreadsheets protect leading zeros; show just the text
-    return rows.map((r) => r.map((c) => c.replace(/^\s*=\s*"([\s\S]*)"\s*$/, (_, x) => x.replace(/""/g, '"'))));
-  };
-
   const download = (name, blob) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
   const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
-  window.ESUI = { esc, money, toCents, dollars, today, addDays, fmtDate, fmtTime, fmtDay, ago, who, badge, toast, modal, ask, csvParse, download, debounce, setToast: (f) => { toastFn = f; } };
+  window.ESUI = { esc, money, toCents, dollars, today, addDays, fmtDate, fmtTime, fmtDay, ago, who, badge, toast, modal, ask, download, debounce, setToast: (f) => { toastFn = f; } };
 })();

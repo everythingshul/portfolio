@@ -502,13 +502,13 @@
         let msg = '';
         const done = await dialog({
           title: 'Add contacts', ok: 'Add contacts',
-          body: `<label for="file">Upload a CSV file (in Excel: Save As, CSV)</label><input id="file" type="file" accept=".csv,.txt" />
+          body: `<label for="file">Upload an Excel file (.xlsx)</label><input id="file" type="file" accept=".xlsx" />
             <label for="paste">Or paste one per line: phone, first name, last name</label><textarea id="paste" name="paste" dir="auto" placeholder="845-555-0100, Moshe, Klein"></textarea>
             <label for="into">Put them in</label><select id="into" name="into">${groupOptions(groups, 'No group')}</select>
             <label class="check"><input type="checkbox" name="consent" required /><span>These people agreed to get text messages from me.</span></label>`,
           submit: async (v, box) => {
             const file = box.querySelector('#file').files[0];
-            const list = parseContacts((file ? await file.text() : '') + '\n' + v.paste);
+            const list = [...(file ? contactsFrom(await window.ESXlsx.read(file)) : []), ...parseContacts(v.paste)];
             if (!list.length) throw new Error('No phone numbers found.');
             let added = 0, skipped = 0;
             for (let i = 0; i < list.length; i += 2000) {
@@ -626,15 +626,11 @@
         if (n !== seq) return;
         const label = { open: 'Still answering', done: 'Finished', stopped: 'Not finished' };
         const head = ['When', 'Who', ...d.form.questions.map(esc), 'Status'];
-        frame('forms', `${title(esc(d.form.name), `${plural(d.runs.length, 'person', 'people')}`, `<a class="btn-line" href="#forms">Back</a>${d.runs.length ? '<button class="btn" id="csv">Download</button>' : ''}`)}
+        frame('forms', `${title(esc(d.form.name), `${plural(d.runs.length, 'person', 'people')}`, `<a class="btn-line" href="#forms">Back</a>${d.runs.length ? '<button class="btn" id="xlsx">Download Excel</button>' : ''}`)}
           <div class="panel flush">${table(head, d.runs.map((r) => `<tr><td class="nowrap">${date(r.started)}</td><td dir="auto">${esc(r.name || '')}<br><span class="nowrap">${fmt(r.phone)}</span></td>${d.form.questions.map((q, i) => `<td dir="auto">${/^https:\/\//.test(r.answers[i] || '') ? `<a href="${esc(r.answers[i])}" target="_blank" rel="noopener">Picture</a>` : esc(r.answers[i] ?? '')}</td>`).join('')}<td>${label[r.status]}</td></tr>`), 'Nobody has answered yet.')}</div>`);
-        if ($('#csv')) on('#csv', 'click', async () => {
-          // A leading = + - @ would run as a formula in a spreadsheet.
-          const cell = (v) => `"${String(v ?? '').replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`;
+        if ($('#xlsx')) on('#xlsx', 'click', async () => {
           const rows = [['When', 'Name', 'Phone', ...d.form.questions, 'Status'], ...d.runs.map((r) => [date(r.started), r.name, fmt(r.phone), ...d.form.questions.map((q, i) => r.answers[i]), label[r.status]])];
-          const a = document.createElement('a');
-          a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
-          a.download = `${d.form.name}.csv`; a.click(); URL.revokeObjectURL(a.href);
+          window.ESXlsx.save(rows, d.form.name);
         });
         return;
       }
@@ -724,7 +720,7 @@
     });
   }
 
-  // CSV (quoted or not): finds the phone column by its content, and first/last by the header if there is one.
+  // Pasted lines: finds the phone column by its content, and first/last by the header if there is one.
   function parseContacts(text) {
     const rows = [];
     let row = [], cell = '', quoted = false;
@@ -737,6 +733,11 @@
       else cell += c;
     }
     row.push(cell.trim()); if (row.some(Boolean)) rows.push(row);
+    return contactsFrom(rows);
+  }
+  // Rows from a spreadsheet or pasted lines.
+  function contactsFrom(all) {
+    const rows = [...all];
     const isPhone = (v) => /^[+\d\s().-]{10,}$/.test(v) && v.replace(/\D/g, '').length >= 10;
     let fi = -1, li = -1;
     if (rows[0] && !rows[0].some(isPhone)) { const h = rows.shift().map((x) => x.toLowerCase()); fi = h.findIndex((x) => /first|^name$|full name/.test(x)); li = h.findIndex((x) => /last|surname/.test(x)); }
