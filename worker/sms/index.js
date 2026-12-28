@@ -72,7 +72,7 @@ export default {
       // Everything here that changes something is a POST.
       if (request.method !== 'POST' && !['/me', '/groups', '/contacts', '/broadcasts', '/billing', '/forms', '/forms/results'].includes(path)) throw fail('Not found', 404);
       const out = await portalRoutes(env, request, a, path, url, body);
-      if (path === '/broadcasts/create' || path === '/forms/send' || path === '/forms/mark' || path === '/buy' || path === '/topup') ctx.waitUntil(poke(env));
+      if (path === '/broadcasts/create' || path === '/forms/send' || path === '/forms/mark' || path === '/forms/save' || path === '/buy' || path === '/topup') ctx.waitUntil(poke(env));
       return json(out);
     } catch (e) {
       if (!e.status) console.error(e.stack || e.message);

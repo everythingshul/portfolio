@@ -1,6 +1,6 @@
 // The send queue (run by the Durable Object in index.js) and the incoming-text webhook.
 import { id, all, first, run, stmt, settings, phone10, fullText, creditsFor, clean, oneLine, fail, email, safeEqual, hex, activeNumber, signed } from './lib.js';
-import { handleForm, openRun } from './forms.js';
+import { handleForm, openRun, nudge, nextNudge } from './forms.js';
 import { reserve, takeSeats, refund } from './billing.js';
 import { handleSender, sentText } from './bytext.js';
 import { nextTime } from './repeat.js';
@@ -31,13 +31,18 @@ async function start(env, b) {
     if (a.status !== 'active') throw fail('This account is suspended.');
     const s = await settings(env);
     if (!s.sms_number || !env.SMS_API_KEY) throw fail('Sending is not switched on yet. You were not charged.');
+    const form = b.form_id ? await first(env, 'SELECT * FROM forms WHERE id = ? AND account_id = ?', b.form_id, a.id) : null;
+    if (b.form_id && !form) throw fail('That form was deleted. You were not charged.');
+    if (form?.kind === 'test') {
+      if (form.closes && form.closes <= Date.now()) throw fail('The test had already closed. You were not charged.');
+      // A test is taken once, so students who already have it are left out.
+      b.targets = JSON.stringify({ ...JSON.parse(b.targets), x: (await all(env, 'SELECT phone FROM form_runs WHERE form_id = ?', form.id)).map((r) => r.phone) });
+    }
     const n = (await first(env, `SELECT COUNT(*) c FROM (${audienceSql})`, a.id, b.targets)).c;
     if (!n) throw fail('Nobody to send to.');
     const sender = activeNumber(a) || null;
     if (b.form_id && !sender) throw fail('Forms need your own number. You were not charged.');
     const text = fullText(a.org, b.body), each = creditsFor(s, text, b.image_url);
-    const form = b.form_id ? await first(env, 'SELECT * FROM forms WHERE id = ? AND account_id = ?', b.form_id, a.id) : null;
-    if (b.form_id && !form) throw fail('That form was deleted. You were not charged.');
     if (form?.kind === 'test' && !await takeSeats(env, a, form, n, true)) throw fail(`Your testing plan does not cover ${n} ${n === 1 ? 'student' : 'students'}. You were not charged.`, 402);
     const from = await reserve(env, a.id, n * each + b.fee, `Sent to ${n} ${n === 1 ? 'person' : 'people'}, ${each} each${b.fee ? `, plus ${b.fee} for texting it in` : ''}: “${b.body.length > 40 ? b.body.slice(0, 40) + '…' : b.body}”`);
     if (form?.kind === 'test') await takeSeats(env, a, form, n);
@@ -46,8 +51,9 @@ async function start(env, b) {
       ...(b.reply_to ? [stmt(env, 'INSERT INTO messages (phone, body, sender) VALUES (?, ?, ?)', b.reply_to, sentText(b.group_name, n * each + b.fee), sender)] : []),
       // A form being sent: everyone on it is now at its first question.
       ...(b.form_id ? [
-        stmt(env, `UPDATE form_runs SET status = 'stopped' WHERE account_id = ?1 AND status = 'open' AND phone IN (SELECT phone FROM (${audienceSql}))`, a.id, b.targets),
-        stmt(env, `INSERT INTO form_runs (id, form_id, account_id, phone, step, answers, status, started, at) SELECT lower(hex(randomblob(12))), ?3, ?1, phone, 0, '[]', 'open', ?4, ?4 FROM (${audienceSql}) LIMIT ?5`, a.id, b.targets, b.form_id, Date.now(), n),
+        // A test waits for START TEST; a form takes over from any form in progress.
+        ...(form.kind === 'test' ? [] : [stmt(env, `UPDATE form_runs SET status = 'stopped' WHERE account_id = ?1 AND status = 'open' AND phone IN (SELECT phone FROM (${audienceSql}))`, a.id, b.targets)]),
+        stmt(env, `INSERT INTO form_runs (id, form_id, account_id, phone, step, answers, status, started, at) SELECT lower(hex(randomblob(12))), ?3, ?1, phone, 0, '[]', ?6, ?4, ?4 FROM (${audienceSql}) LIMIT ?5`, a.id, b.targets, b.form_id, Date.now(), n, form.kind === 'test' ? 'invited' : 'open'),
       ] : []),
       stmt(env, `INSERT INTO messages (broadcast_id, account_id, phone, body, image_url, sender) SELECT ?3, ?1, t.phone,
         CASE WHEN EXISTS (SELECT 1 FROM messages m WHERE m.account_id = ?1 AND m.phone = t.phone AND m.status != 'failed') THEN ?4 ELSE ?8 END, ?5, ?7 FROM (${audienceSql}) t LIMIT ?6`,
@@ -85,6 +91,7 @@ export async function tick(env) {
   for (const b of await all(env, `SELECT * FROM broadcasts WHERE status = 'scheduled' AND send_at <= ? ORDER BY send_at LIMIT 1`, now)) await start(env, b);
   await run(env, `UPDATE broadcasts SET status = 'failed', error = 'Interrupted. Contact us.' WHERE status = 'preparing' AND send_at < ?`, now - 6e5);
   await run(env, `UPDATE messages SET status = 'failed', error = 'Interrupted' WHERE status = 'sending' AND claimed < ?`, now - 6e5);
+  await nudge(env);
   const batch = await all(env, `UPDATE messages SET status = 'sending', claimed = ?, tries = tries + 1 WHERE id IN (SELECT id FROM messages WHERE status = 'queued' ORDER BY (broadcast_id IS NOT NULL), id LIMIT ?) RETURNING id, broadcast_id, phone, body, image_url, tries, sender`, now, PER_RUN);
   const s = batch.length ? await settings(env) : {}, number = s.sms_number;
   // Every reply from the shared number carries the link too, where there is room.
@@ -107,7 +114,7 @@ export async function tick(env) {
   if (await first(env, `SELECT 1 x FROM messages WHERE status = 'queued' LIMIT 1`)) return Date.now() + 1000;
   if (await first(env, `SELECT 1 x FROM broadcasts WHERE status = 'sending' LIMIT 1`)) return Date.now() + 60000;
   const next = await first(env, `SELECT MIN(send_at) t FROM broadcasts WHERE status = 'scheduled'`);
-  return Math.min(next?.t || Infinity, Date.now() + 36e5);
+  return Math.min(next?.t || Infinity, Math.max(await nextNudge(env) || Infinity, Date.now() + 1000), Date.now() + 36e5);
 }
 
 /* ---------------- incoming texts ---------------- */

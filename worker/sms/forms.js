@@ -10,7 +10,57 @@ const STOP = ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT'];
 
 export const question = (f, i) => askText(f, parseQuestions(f.questions), i);
 export const openRun = (env, accountId, phone) => first(env, `SELECT r.*, f.kind FROM form_runs r JOIN forms f ON f.id = r.form_id
-  WHERE r.account_id = ? AND r.phone = ? AND r.status = 'open' AND r.at > (CASE f.kind WHEN 'test' THEN ? ELSE ? END) ORDER BY r.at DESC LIMIT 1`, accountId, phone, Date.now() - TEST_OPEN, Date.now() - OPEN);
+  WHERE r.account_id = ? AND r.phone = ? AND r.status = 'open' AND (r.at > (CASE f.kind WHEN 'test' THEN ? ELSE ? END) OR f.closes IS NOT NULL) ORDER BY r.at DESC LIMIT 1`, accountId, phone, Date.now() - TEST_OPEN, Date.now() - OPEN);
+
+const when = (a, t) => new Intl.DateTimeFormat('en-US', { timeZone: a.tz || 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(t).replace(/\s/g, ' ');
+// Why a test cannot be answered right now, or ''.
+const shut = (a, f) => (f.closes && Date.now() >= f.closes ? 'This test has closed.' : f.opens && Date.now() < f.opens ? `This test opens ${when(a, f.opens)}.` : '');
+// The text that tells a student a test is waiting. It does not start until they reply.
+export const invite = (a, f) => `You have a test: ${f.name}. Reply START TEST to begin.${f.closes ? ` Open until ${when(a, f.closes)}.` : ''}`;
+// Tests are shown only once the owner has priced them (or someone already holds some).
+export const onSale = async (env, a) => !!(a.test_status || a.test_students > 0 || a.test_tests > 0 || await first(env, `SELECT 1 x FROM plans WHERE active = 1 AND type LIKE 'test%' LIMIT 1`));
+const needSale = async (env, a) => { if (!await onSale(env, a)) throw fail('Testing is coming soon.', 403); };
+
+// START TEST: the newest test sent to this number that can still be answered.
+async function startTest(env, a, s, from, body) {
+  const runs = await all(env, `SELECT r.*, f.id fid FROM form_runs r JOIN forms f ON f.id = r.form_id WHERE r.account_id = ? AND r.phone = ? AND f.kind = 'test' AND f.active = 1 ORDER BY r.started DESC, r.rowid DESC LIMIT 20`, a.id, from);
+  if (!runs.length) return null;
+  const tests = new Map();
+  for (const r of runs) if (!tests.has(r.fid)) tests.set(r.fid, await first(env, 'SELECT * FROM forms WHERE id = ?', r.fid));
+  const waiting = runs.filter((r) => r.status !== 'done');
+  const r = waiting.find((x) => !shut(a, tests.get(x.fid))) || waiting[0];
+  const f = r && tests.get(r.fid), why = r ? shut(a, f) : 'You have no test waiting.';
+  const texts = why ? [fullText(a.org, why)] : current(a, f, parseQuestions(f.questions), r);
+  if (!await pay(env, a, f || tests.get(runs[0].fid), creditsFor(s, body) + cost(s, texts))) return 'test: not enough credits';
+  await env.DB.batch([
+    ...(why ? [] : [
+      stmt(env, 'DELETE FROM optouts WHERE phone = ?', from),
+      stmt(env, `UPDATE form_runs SET status = 'stopped' WHERE account_id = ? AND phone = ? AND status = 'open'`, a.id, from),
+      stmt(env, `UPDATE form_runs SET status = 'open', at = ?, tries = 0 WHERE id = ?`, Date.now(), r.id),
+    ]),
+    ...texts.map((t) => stmt(env, 'INSERT INTO messages (phone, body) VALUES (?, ?)', from, t)),
+  ]);
+  return why ? 'test: not open' : `started test ${f.name}`;
+}
+
+/* ---------- nudges: one reminder to a student who has not sent in a test ---------- */
+const DUE = `FROM form_runs r JOIN forms f ON f.id = r.form_id JOIN accounts a ON a.id = r.account_id
+  WHERE f.kind = 'test' AND f.active = 1 AND f.nudge_mins > 0 AND r.status != 'done' AND r.nudged IS NULL AND (f.closes IS NULL OR f.closes > ?1)
+  AND a.status = 'active' AND a.own_number IS NOT NULL AND a.num_status IN ('active','canceling','past_due') AND r.phone NOT IN (SELECT phone FROM optouts)`;
+const AT = 'MAX(r.started, COALESCE(f.opens, 0)) + f.nudge_mins * 60000';
+export async function nudge(env) {
+  const now = Date.now();
+  const due = await all(env, `SELECT r.id rid, r.phone, r.account_id, f.id fid, f.name, f.nudge_msg ${DUE} AND ${AT} <= ?1 LIMIT 5`, now);
+  if (!due.length) return;
+  const s = await settings(env);
+  for (const d of due) {
+    if (!(await run(env, 'UPDATE form_runs SET nudged = ? WHERE id = ? AND nudged IS NULL', now, d.rid)).meta.changes) continue;
+    const a = await first(env, 'SELECT * FROM accounts WHERE id = ?', d.account_id);
+    const text = fullText(a.org, /start test/i.test(d.nudge_msg) ? d.nudge_msg : `${d.nudge_msg} Reply START TEST to take it.`);
+    if (await pay(env, a, d, creditsFor(s, text))) await run(env, 'INSERT INTO messages (account_id, phone, body, sender) VALUES (?,?,?,?)', a.id, d.phone, text, a.own_number);
+  }
+}
+export const nextNudge = async (env) => (await first(env, `SELECT MIN(${AT}) t ${DUE}`, Date.now()))?.t || 0;
 
 async function pay(env, a, f, need) {
   try { await reserve(env, a.id, need, `Form “${f.name}”: texts`, true); return true; }
@@ -29,6 +79,10 @@ export async function handleForm(env, a, { from, body, media, words }) {
   }
   const s = await settings(env);
   const say = (text) => run(env, 'INSERT INTO messages (phone, body) VALUES (?, ?)', from, text);
+  if (words.join(' ') === 'START TEST') {
+    const done = await startTest(env, a, s, from, body);
+    if (done) return done;
+  }
   const started = word && await first(env, 'SELECT * FROM forms WHERE account_id = ? AND keyword = ? AND active = 1', a.id, word);
   if (started) {
     const test = started.kind === 'test';
@@ -39,6 +93,11 @@ export async function handleForm(env, a, { from, body, media, words }) {
       const text = fullText(a.org, 'You already sent in this test.');
       if (await pay(env, a, started, creditsFor(s, body) + creditsFor(s, text))) await say(text);
       return 'test already taken';
+    }
+    if (test && shut(a, started)) {
+      const text = fullText(a.org, shut(a, started));
+      if (await pay(env, a, started, creditsFor(s, body) + creditsFor(s, text))) await say(text);
+      return 'test: not open';
     }
     const list = parseQuestions(started.questions);
     const texts = had ? current(a, started, list, had) : [fullText(a.org, question(started, 0))];
@@ -104,12 +163,18 @@ function review(a, list, answers, name) {
 function current(a, f, list, r) {
   if (r.edit === 2) return [fullText(a.org, WHO)];
   if (r.step >= list.length && r.edit !== 1) return review(a, list, JSON.parse(r.answers), r.name);
-  return [fullText(a.org, askText({ kind: 'test' }, list, Math.min(r.step, list.length - 1)))];
+  return [fullText(a.org, askText(f, list, Math.min(r.step, list.length - 1)))];
 }
 
 async function testReply(env, a, f, r, s, { from, body, media, words }) {
   const list = parseQuestions(f.questions), answers = JSON.parse(r.answers), n = list.length;
   const said = words.join(' ');
+  if (shut(a, f)) {
+    const text = fullText(a.org, shut(a, f));
+    await run(env, `UPDATE form_runs SET status = 'stopped' WHERE id = ?`, r.id);
+    if (await pay(env, a, f, creditsFor(s, body || ' ', media) + creditsFor(s, text))) await run(env, 'INSERT INTO messages (phone, body) VALUES (?, ?)', from, text);
+    return 'test: closed';
+  }
   let { step, edit, name } = r, status = 'open', texts;
   const reviewing = () => review(a, list, answers, name);
   const ask = (i) => [fullText(a.org, askText({}, list, i).replace(/ ?Reply EXIT to leave\.$/, ''))];
@@ -153,10 +218,11 @@ async function testReply(env, a, f, r, s, { from, body, media, words }) {
 const own = async (env, a, fid) => (await first(env, 'SELECT * FROM forms WHERE id = ? AND account_id = ?', fid || '', a.id)) || Promise.reject(fail('Form not found.', 404));
 
 export async function listForms(env, a, kind = 'form') {
-  const rows = await all(env, `SELECT f.id, f.name, f.kind, f.keyword, f.intro, f.done_msg, f.mark_msg, f.questions,
+  if (kind === 'test') await needSale(env, a);
+  const rows = await all(env, `SELECT f.id, f.name, f.kind, f.keyword, f.intro, f.done_msg, f.mark_msg, f.questions, f.opens, f.closes, f.nudge_mins, f.nudge_msg,
     (SELECT COUNT(*) FROM form_runs r WHERE r.form_id = f.id AND ${kind === 'test' ? "r.status = 'done'" : "r.answers != '[]'"}) answered,
     (SELECT COUNT(*) FROM form_runs r WHERE r.form_id = f.id AND r.status = 'done' AND r.marked IS NULL) unmarked FROM forms f WHERE f.account_id = ? AND f.kind = ? ORDER BY f.created DESC`, a.id, kind);
-  return { forms: rows.map((f) => ({ ...f, first: question(f, 0), questions: parseQuestions(f.questions) })) };
+  return { forms: rows.map((f) => ({ ...f, first: kind === 'test' ? invite(a, f) : question(f, 0), questions: parseQuestions(f.questions) })) };
 }
 
 export async function saveForm(env, a, b, reserved) {
@@ -164,7 +230,14 @@ export async function saveForm(env, a, b, reserved) {
   const keyword = oneLine(b.keyword, 30).toUpperCase() || null;
   const old = b.id ? await own(env, a, b.id) : null;
   const kind = old ? old.kind : b.kind === 'test' ? 'test' : 'form';
+  if (kind === 'test') await needSale(env, a);
   if (!name) throw fail(`Name the ${kind}.`);
+  const time = (v) => { if (v == null || v === '') return null; const t = Math.round(Number(v)); if (!Number.isFinite(t) || t > Date.now() + 366 * 864e5 || t < 0) throw fail('Choose times within the next year.'); return t; };
+  const opens = kind === 'test' ? time(b.opens) : null, closes = kind === 'test' ? time(b.closes) : null;
+  if (opens && closes && closes <= opens) throw fail('The end must be after the start.');
+  const nudgeMins = kind === 'test' ? Math.max(0, Math.round(Number(b.nudge_mins) || 0)) : 0, nudgeMsg = kind === 'test' ? oneLine(b.nudge_msg, 300) : '';
+  if (nudgeMins > 60 * 24 * 60) throw fail('A nudge can be up to 60 days later.');
+  if (nudgeMins && !nudgeMsg) throw fail('Write what the nudge should say.');
   const questions = cleanQuestions(b.questions, kind === 'test' ? 30 : 10);
   if (keyword && ['BACK', 'GO', 'SUBMIT', 'CONFIRM'].includes(keyword)) throw fail('That word is reserved. Choose another keyword.');
   if (keyword && !/^[A-Z0-9]{2,20}$/.test(keyword)) throw fail('A keyword is 2 to 20 letters or numbers, no spaces.');
@@ -180,11 +253,17 @@ export async function saveForm(env, a, b, reserved) {
       stmt(env, 'UPDATE forms SET name = ?, keyword = ?, intro = ?, done_msg = ?, questions = ? WHERE id = ?', name, keyword, intro, done, JSON.stringify(questions), b.id),
     ]);
   } else {
+    b.id = null;
     const most = kind === 'test' ? 200 : 30;
     if ((await first(env, 'SELECT COUNT(*) c FROM forms WHERE account_id = ? AND kind = ?', a.id, kind)).c >= most) throw fail(`You can have up to ${most} ${kind}s.`);
-    await run(env, 'INSERT INTO forms (id, account_id, name, keyword, intro, done_msg, questions, created, kind) VALUES (?,?,?,?,?,?,?,?,?)', id(), a.id, name, keyword, intro, done, JSON.stringify(questions), Date.now(), kind);
+    b.id = id();
+    await run(env, 'INSERT INTO forms (id, account_id, name, keyword, intro, done_msg, questions, created, kind) VALUES (?,?,?,?,?,?,?,?,?)', b.id, a.id, name, keyword, intro, done, JSON.stringify(questions), Date.now(), kind);
   }
-  return { ok: true };
+  if (kind === 'test') {
+    await run(env, 'UPDATE forms SET opens = ?, closes = ?, nudge_mins = ?, nudge_msg = ? WHERE id = ?', opens, closes, nudgeMins || null, nudgeMsg, b.id);
+    await run(env, `UPDATE broadcasts SET body = ?, send_at = CASE WHEN ? > ? THEN ? ELSE send_at END WHERE form_id = ? AND status = 'scheduled'`, invite(a, { name, closes }), opens || 0, Date.now(), opens || 0, b.id);
+  }
+  return { ok: true, id: b.id };
 }
 
 export async function deleteForm(env, a, b) {
@@ -195,12 +274,13 @@ export async function deleteForm(env, a, b) {
 
 export async function results(env, a, fid) {
   const f = await own(env, a, fid);
+  if (f.kind === 'test') await needSale(env, a);
   const rows = await all(env, `SELECT r.id, r.phone, r.answers, r.status, r.started, r.at, r.mark, r.mark_note, r.marked, r.mark_sent,
     COALESCE(r.name, (SELECT TRIM(COALESCE(c.first,'') || ' ' || COALESCE(c.last,'')) FROM contacts c WHERE c.account_id = r.account_id AND c.phone = r.phone)) name,
     (SELECT group_concat(g.name, ', ') FROM members m JOIN contacts c ON c.id = m.contact_id JOIN groups g ON g.id = m.group_id WHERE c.account_id = r.account_id AND c.phone = r.phone) groups
     FROM form_runs r WHERE r.form_id = ? ORDER BY r.started DESC LIMIT 1000`, f.id);
   return { form: { id: f.id, name: f.name, kind: f.kind, mark_msg: f.mark_msg || '', questions: parseQuestions(f.questions).map((q) => q.q) },
-    runs: rows.map((r) => ({ ...r, answers: JSON.parse(r.answers), status: r.status === 'open' && r.at < Date.now() - waits(f.kind) ? 'stopped' : r.status })) };
+    runs: rows.map((r) => ({ ...r, answers: JSON.parse(r.answers), status: r.status !== 'done' && f.closes && f.closes <= Date.now() ? 'stopped' : r.status === 'open' && !f.closes && r.at < Date.now() - waits(f.kind) ? 'stopped' : r.status })) };
 }
 
 const ownRun = async (env, a, rid) => (await first(env, `SELECT r.*, f.name test, f.kind FROM form_runs r JOIN forms f ON f.id = r.form_id WHERE r.id = ? AND r.account_id = ?`, rid || '', a.id)) || Promise.reject(fail('Not found.', 404));
@@ -246,5 +326,7 @@ export async function markRun(env, a, b) {
 
 export const formForSend = async (env, a, fid) => {
   if (!activeNumber(a)) throw fail('Forms and tests need your own number ($4.99 a month). Request it on your Account page.', 402);
-  return own(env, a, fid);
+  const f = await own(env, a, fid);
+  if (f.kind === 'test') { await needSale(env, a); if (f.closes && f.closes <= Date.now()) throw fail('This test has already closed. Change its end time first.'); }
+  return f;
 };

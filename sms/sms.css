@@ -275,16 +275,42 @@ dialog.builder { width: min(560px, calc(100vw - 20px)); }
 .answers li { margin: 8px 0; }
 .answers span { display: block; color: var(--ink-3); white-space: pre-wrap; overflow-wrap: anywhere; }
 #printout { display: none; }
+.switch button { padding: 7px 16px; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.switch button.on { background: rgba(37,169,234,0.18); color: var(--ink); }
+.tests td { vertical-align: top; }
+.tests .actions { flex-wrap: wrap; gap: 6px; min-width: 190px; }
+.switch { margin-top: 12px; }
+.exports .switch { margin: 0; }
+.soon { text-align: center; padding: 48px 20px; }
+@media (max-width: 860px) { .side a { font-size: 0.6rem; letter-spacing: -0.01em; } }
 @media print {
-  body.printing { background: #fff !important; color: #000 !important; }
+  @page { margin: 12mm; }
+  body.printing { background: #fff !important; color: #16213a !important; min-height: 0; }
   body.printing > :not(#printout) { display: none !important; }
   body.printing #printout { display: block; }
-  #printout * { color: #000; }
-  #printout .sheet { break-after: page; page-break-after: always; }
+  #printout { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  #printout * { color: #16213a; box-sizing: border-box; }
+  #printout .sheet { display: flex; flex-direction: column; min-height: 240mm; break-after: page; page-break-after: always; }
   #printout .sheet:last-child { break-after: auto; page-break-after: auto; }
-  #printout table { border-collapse: collapse; margin-bottom: 18px; }
-  #printout th, #printout td { text-align: left; border: 0; padding: 3px 14px 3px 0; vertical-align: top; }
-  #printout li { break-inside: avoid; margin-bottom: 10px; }
-  #printout .answer { white-space: pre-wrap; margin: 2px 0 0; }
+  #printout header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding-bottom: 14px; border-bottom: 3px solid #2f5596; }
+  #printout header h1 { margin: 2px 0 0; font-size: 26pt; line-height: 1.15; }
+  #printout .org { margin: 0; font-size: 10pt; color: #2f5596; font-weight: 600; }
+  #printout .score { min-width: 36mm; padding: 8px 12px; text-align: center; border: 2px solid #2f5596; border-radius: 10px; background: #eef4fc; }
+  #printout .score span { display: block; font-size: 8.5pt; }
+  #printout .score b { display: block; font-size: 17pt; }
+  #printout dl { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 20px; margin: 14px 0; }
+  #printout dl div { display: flex; gap: 10px; border-bottom: 1px solid #d8dfeb; padding-bottom: 4px; }
+  #printout dt { min-width: 18mm; color: #5a6784; font-size: 9.5pt; }
+  #printout dd { margin: 0; font-weight: 600; }
+  #printout .comment { margin: 0 0 14px; padding: 10px 14px; border-left: 4px solid #25a9ea; background: #f2f8fd; break-inside: avoid; }
+  #printout .comment span { font-size: 8.5pt; color: #5a6784; }
+  #printout .comment p { margin: 2px 0 0; white-space: pre-wrap; }
+  #printout ol { list-style: none; margin: 0; padding: 0; }
+  #printout li { break-inside: avoid; margin-bottom: 14px; }
+  #printout .q { display: flex; gap: 10px; align-items: baseline; margin: 0 0 6px; font-weight: 700; }
+  #printout .q i { flex: none; width: 20px; height: 20px; border-radius: 50%; background: #2f5596; color: #fff; font-style: normal; font-size: 9pt; line-height: 20px; text-align: center; }
+  #printout .a { margin: 0 0 0 30px; padding: 8px 12px; border: 1px solid #d8dfeb; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #printout footer { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 12px; border-top: 1px solid #d8dfeb; break-inside: avoid; }
+  #printout footer span { font-size: 8.5pt; color: #5a6784; }
+  #printout footer img { height: 11mm; width: auto; }
 }
-@media print { @page { margin: 16mm; } }

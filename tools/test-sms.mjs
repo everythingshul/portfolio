@@ -434,4 +434,43 @@ assert.equal(acc().test_status, 'past_due');
 db.prepare('UPDATE accounts SET test_retry = ? WHERE id = ?').run(Date.now() - 1, aid); db.prepare('UPDATE payments SET created = created - 4e6').run(); await t.drain();
 assert.equal(acc().test_status, null); world.decline = false;
 
+
+// invitations wait for START TEST; opening and closing times; one nudge
+const reset = () => { for (const q of ['inbound', 'attempts', 'optouts', 'form_runs', 'forms', 'messages', 'broadcasts', 'payments']) db.prepare('DELETE FROM ' + q).run(); world.texts.length = 0; };
+reset(); db.prepare("UPDATE accounts SET test_students = 20, test_status = NULL, purchased_credits = 500, num_status = 'active', num_until = ? WHERE id = ?").run(Date.now() + 9e8, aid);
+const hour = 36e5, mk = async (extra) => (await api('/forms/save', { kind: 'test', name: 'Gemara', keyword: 'gemara', intro: 'Good luck.', questions: ['Who?'], ...extra }, token)).id;
+await api('/forms/save', { kind: 'test', name: 'x', questions: ['q'], nudge_mins: 60 }, token, 400);
+const g1 = await mk({ closes: Date.now() + 5 * hour, nudge_mins: 60, nudge_msg: 'Do not forget your test.' });
+const send = async (form_id, to) => { world.texts.length = 0; await api('/forms/send', { form_id, numbers: [to], consent: true }, token); await t.drain(); return world.texts.filter((x) => x.to === to); };
+got = await send(g1, '8455550600'); assert.match(got[0].message, /You have a test: Gemara\. Reply START TEST to begin\. Open until/);
+got = await toOwn('8455550600', 'hello'); assert.equal(got.length, 0);
+// nudge after an hour, once
+db.prepare('UPDATE form_runs SET started = started - ?').run(2 * hour); world.texts.length = 0; t.store.set('billingDue', Date.now() + hour); await t.drain();
+assert.equal(world.texts.length, 1); assert.match(world.texts[0].message, /Do not forget your test\. Reply START TEST/); assert.equal(world.texts[0].dedicatedNumber, '18455550777');
+world.texts.length = 0; await t.drain(); assert.equal(world.texts.length, 0);
+got = await toOwn('8455550600', 'start test'); assert.match(got[0].message, /Good luck\. 1\/1\) Who\?/);
+// closed: no more answers, and START TEST says so
+db.prepare('UPDATE forms SET closes = ?').run(Date.now() - 1);
+got = await toOwn('8455550600', 'Rashi'); assert.match(got[0].message, /closed/);
+got = await toOwn('8455550600', 'Rashi'); assert.equal(got.length, 0);
+got = await toOwn('8455550600', 'start test'); assert.match(got[0].message, /closed/);
+assert.equal((await api('/forms/results?id=' + g1, null, token)).runs[0].status, 'stopped');
+await api('/forms/send', { form_id: g1, numbers: ['8455550601'], consent: true }, token, 400);
+// not open yet: the invitation is held until it opens
+reset();
+const g2 = await mk({ opens: Date.now() + 3 * hour });
+got = await send(g2, '8455550602'); assert.equal(got.length, 0);
+got = await toOwn('8455550603', 'gemara'); assert.match(got[0].message, /This test opens/);
+db.prepare('UPDATE broadcasts SET send_at = ?').run(Date.now() - 1); db.prepare('UPDATE forms SET opens = ?').run(Date.now() - 1); world.texts.length = 0; await t.drain();
+assert.match(world.texts[0].message, /START TEST/);
+got = await toOwn('8455550602', 'START TEST'); assert.match(got[0].message, /Who\?/);
+// START TEST takes the newest open one
+db.prepare('DELETE FROM inbound').run();
+const g3 = (await api('/forms/save', { kind: 'test', name: 'Newer', questions: ['Newer question?'] }, token)).id;
+await send(g3, '8455550602'); got = await toOwn('8455550602', 'start test'); assert.match(got[0].message, /Newer question/);
+// no prices: testing is hidden
+db.prepare('UPDATE plans SET active = 0').run(); db.prepare('UPDATE accounts SET test_students = 0, test_tests = 0 WHERE id = ?').run(aid);
+assert.equal((await api('/me', null, token)).testing?.on ?? (await api('/me', null, token)).account.testing.on, false);
+await api('/forms?kind=test', null, token, 403); await api('/forms/save', { kind: 'test', name: 'n', questions: ['q'] }, token, 403);
+
 console.log('All texting tests passed.');

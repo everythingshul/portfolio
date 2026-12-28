@@ -38,6 +38,7 @@
     send: '<path d="M22 2 11 13M22 2l-7 20-4-9-9-4Z"/>',
     groups: '<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M18 14a7 7 0 0 1 4 7"/>',
     contacts: '<path d="M6 3h13v18H6zM3 7h3M3 12h3M3 17h3"/><circle cx="12.5" cy="10" r="2.5"/><path d="M9 17a3.5 3.5 0 0 1 7 0"/>',
+    tests: '<path d="M22 10 12 5 2 10l10 5 10-5zM6 12.5V17c0 1 3 3 6 3s6-2 6-3v-4.5M22 10v5"/>',
     forms: '<path d="M8 4h11a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8 9h8M8 13h8M8 17h5"/>',
     history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/>',
     billing: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>',
@@ -106,7 +107,7 @@
   }
 
   /* ---------- signed in ---------- */
-  const TABS = [['send', 'Send'], ['groups', 'Groups'], ['contacts', 'Contacts'], ['forms', 'Forms'], ['history', 'History'], ['billing', 'Billing'], ['account', 'Account']];
+  const TABS = [['send', 'Send'], ['groups', 'Groups'], ['contacts', 'Contacts'], ['forms', 'Forms'], ['tests', 'Tests'], ['history', 'History'], ['billing', 'Billing'], ['account', 'Account']];
   const credits = () => me.account.monthly + (me.account.sub_status === 'past_due' ? 0 : me.account.topup) + me.account.purchased;
 
   /* ---------- time zone: Eastern unless the account says otherwise ---------- */
@@ -241,14 +242,20 @@
       ${extras(q, i)}
       ${input(i, 'error', 'Reply if the answer is not accepted (optional)', q.error, 'maxlength="120" dir="auto"')}${hint('Texted back when their answer does not fit. Left empty, we explain what is needed.')}
       <div class="actions">${i > 0 ? `<button type="button" class="btn-ghost sm" data-up="${i}">Move up</button>` : ''}${list.length > 1 ? `<button type="button" class="btn-ghost sm danger" data-rmq="${i}">Remove</button>` : ''}</div></fieldset>`;
+    const when = { opens: f?.opens || 0, closes: f?.closes || 0 };
+    const [amount, unit] = f?.nudge_mins ? (f.nudge_mins % 1440 === 0 ? [f.nudge_mins / 1440, 1440] : [+(f.nudge_mins / 60).toFixed(2), 60]) : ['', 60];
+    const whenButton = (k, label, empty) => `<label>${label}</label><div class="daterow"><button type="button" class="datebtn" data-when="${k}">${icon('history')}<span>${when[k] ? date(when[k]) : empty}</span></button><button type="button" class="btn-ghost sm" data-clear="${k}"${when[k] ? '' : ' hidden'}>Clear</button></div>`;
+    const schedule = !test ? '' : `<fieldset class="qcard"><legend>Schedule (${esc(zoneName())})</legend>${whenButton('opens', 'Starts', 'Right away')}${whenButton('closes', 'Ends', 'No end')}${hint('Students cannot answer before the start or after the end.')}</fieldset>
+      <fieldset class="qcard"><legend>Nudge (optional)</legend><div class="two"><label>Send after<input name="nudge_n" type="number" min="0" step="any" value="${amount}" /></label><label>&nbsp;<select name="nudge_unit"><option value="60">hours</option><option value="1440"${unit === 1440 ? ' selected' : ''}>days</option></select></label></div>
+        <label>What the nudge says<textarea name="nudge_msg" rows="2" maxlength="300" dir="auto">${esc(f?.nudge_msg || '')}</textarea></label>${hint('One reminder to each student who has not submitted, counted from when the test was sent to them (or from the start). We add “Reply START TEST to take it.” Uses credits.')}</fieldset>`;
     const done = dialog({ title: f ? `Edit ${kind}` : `New ${kind}`, ok: f ? 'Save' : `Create ${kind}`,
-      submit: (v) => call('/forms/save', { kind, id: f?.id, name: v.name, keyword: v.keyword, intro: v.intro, done_msg: v.done_msg, questions: list.map((q) => ({ ...q, options: (q.options || []).filter((o) => o.trim()) })) }),
+      submit: (v) => call('/forms/save', { ...(test ? { opens: when.opens || null, closes: when.closes || null, nudge_mins: Math.round((Number(v.nudge_n) || 0) * Number(v.nudge_unit)), nudge_msg: v.nudge_msg } : {}), kind, id: f?.id, name: v.name, keyword: v.keyword, intro: v.intro, done_msg: v.done_msg, questions: list.map((q) => ({ ...q, options: (q.options || []).filter((o) => o.trim()) })) }),
       body: field('name', test ? 'Test name (students see it with their mark)' : 'Form name (only you see it)', 'text', `required maxlength="60" dir="auto" value="${esc(f?.name || '')}"`) +
         field('keyword', 'Keyword people text to start it (optional)', 'text', `maxlength="20" value="${esc(f?.keyword || '')}" style="text-transform:uppercase"`) +
         field('intro', 'Opening words (optional)', 'text', `maxlength="160" dir="auto" value="${esc(f?.intro || '')}"`) +
         (test ? '<p class="fine">The first text tells students they can reply BACK to fix the question before. After the last question they see all their answers, can reply a number to change one, and reply SUBMIT to send the test.</p>' : '') +
         '<div id="qs"></div><button type="button" class="btn-line sm" id="addq">Add a question</button>' +
-        field('done_msg', test ? 'Extra words after “successfully submitted” (optional)' : 'Thank-you message (optional)', 'text', `maxlength="160" dir="auto" value="${esc(f?.done_msg || '')}"`) });
+        schedule + field('done_msg', test ? 'Extra words after “successfully submitted” (optional)' : 'Thank-you message (optional)', 'text', `maxlength="160" dir="auto" value="${esc(f?.done_msg || '')}"`) });
     const box = [...document.querySelectorAll('dialog')].at(-1), qs = box.querySelector('#qs');
     box.classList.add('builder');
     const draw = () => { qs.innerHTML = list.map(card).join(''); box.querySelector('#addq').hidden = list.length >= most; };
@@ -259,7 +266,21 @@
       // A different type starts with its own settings.
       if (k === 'type') { list[el.dataset.q] = { q: q.q, type: q.type, error: q.error }; draw(); }
     });
-    box.addEventListener('click', (e) => {
+    box.addEventListener('click', async (e) => {
+      const set = e.target.closest('[data-when]'), clear = e.target.closest('[data-clear]');
+      if (set || clear) {
+        const k = (set || clear).dataset[set ? 'when' : 'clear'];
+        if (clear) when[k] = 0;
+        else {
+          const p = when[k] ? clockIn(when[k]) : null, two = (n) => String(n).padStart(2, '0');
+          const r = await window.ESCal.pick({ value: p ? `${p.year}-${two(p.month)}-${two(p.day)}` : '', time: p ? `${two(p.hour)}:${two(p.minute)}` : k === 'opens' ? '09:00' : '21:00', min: today(), zone: zoneName() });
+          if (!r) return;
+          when[k] = zoned(r.d, r.t);
+        }
+        box.querySelector(`[data-when="${k}"] span`).textContent = when[k] ? date(when[k]) : k === 'opens' ? 'Right away' : 'No end';
+        box.querySelector(`[data-clear="${k}"]`).hidden = !when[k];
+        return;
+      }
       const up = e.target.closest('[data-up]'), rm = e.target.closest('[data-rmq]');
       if (up) { const i = Number(up.dataset.up); [list[i - 1], list[i]] = [list[i], list[i - 1]]; }
       else if (rm) list.splice(Number(rm.dataset.rmq), 1);
@@ -271,7 +292,6 @@
     return done;
   }
 
-  const switcher = (on_) => `<nav class="switch" aria-label="Forms or tests"><a href="#forms"${on_ === 'forms' ? ' class="on"' : ''}>Forms</a><a href="#tests"${on_ === 'tests' ? ' class="on"' : ''}>Tests</a></nav>`;
   const upgradeBox = (what) => `<section class="panel upgrade"><h2>${what} need your own number</h2><p>${what} do not work on our shared number. Upgrade to a number of your own for <b>${price()} a month</b>. You can write them now and send them once the number is set up.</p>
     ${me.account.num_agreed ? '<p class="fine">We have your request and will set it up. We will be in touch by email.</p>' : '<div class="row"><button class="btn" id="getnumber">Get your own number</button></div>'}</section>`;
   // What the account can still use for testing.
@@ -281,19 +301,27 @@
     const left = [t.tests ? plural(t.tests, 'test') : '', t.students ? plural(t.students, 'student') : ''].filter(Boolean);
     return left.length ? `You have ${left.join(' and ')} left to use` : '';
   };
-  const STATE = { open: 'Still answering', done: 'Submitted', stopped: 'Not finished' };
+  const STATE = { invited: 'Not started', open: 'Still answering', done: 'Submitted', stopped: 'Not finished' };
+  // List (a table) or cards, remembered on this device.
+  const layout = () => (localStorage.getItem('es_view') === 'cards' ? 'cards' : 'list');
+  const layoutPick = () => `<div class="switch" role="group" aria-label="View">${[['list', 'List view'], ['cards', 'Card view']].map(([v, l]) => `<button type="button" data-view="${v}"${layout() === v ? ' class="on"' : ''}>${l}</button>`).join('')}</div>`;
+  const layoutWire = () => on('[data-view]', 'click', async (b) => { localStorage.setItem('es_view', b.dataset.view); route(); });
+  const stamp = (t) => (t ? date(t) : '—');
   // Each student's test on its own page; the browser's print box also saves it as a PDF.
-  function printTests(form, runs) {
+  async function printTests(form, runs) {
     const box = document.createElement('div');
     box.id = 'printout';
-    box.innerHTML = runs.map((r) => `<section class="sheet"><h1><bdi>${esc(form.name)}</bdi></h1>
-      <table><tr><th>Name</th><td><bdi>${esc(r.name || '')}</bdi></td></tr><tr><th>Phone</th><td>${fmt(r.phone)}</td></tr>${r.groups ? `<tr><th>Group</th><td><bdi>${esc(r.groups)}</bdi></td></tr>` : ''}
-      <tr><th>Date</th><td>${date(r.at)}</td></tr><tr><th>Status</th><td>${STATE[r.status]}</td></tr><tr><th>Mark</th><td>${esc(r.mark || '')}</td></tr>${r.mark_note ? `<tr><th>Comment</th><td><bdi>${esc(r.mark_note)}</bdi></td></tr>` : ''}</table>
-      <ol>${form.questions.map((q, i) => `<li><p><b><bdi>${esc(q)}</bdi></b></p><p class="answer"><bdi>${esc(r.answers[i] ?? '')}</bdi></p></li>`).join('')}</ol></section>`).join('');
+    box.innerHTML = runs.map((r) => `<section class="sheet">
+      <header><div><p class="org"><bdi>${esc(me.account.org)}</bdi></p><h1><bdi>${esc(form.name)}</bdi></h1></div><div class="score"><span>Mark</span><b>${esc(r.mark || '—')}</b></div></header>
+      <dl><div><dt>Student</dt><dd><bdi>${esc(r.name || '—')}</bdi></dd></div><div><dt>Phone</dt><dd>${fmt(r.phone)}</dd></div>${r.groups ? `<div><dt>Group</dt><dd><bdi>${esc(r.groups)}</bdi></dd></div>` : ''}<div><dt>Date</dt><dd>${date(r.at)}</dd></div><div><dt>Status</dt><dd>${STATE[r.status]}</dd></div></dl>
+      ${r.mark_note ? `<div class="comment"><span>Comment</span><p><bdi>${esc(r.mark_note)}</bdi></p></div>` : ''}
+      <ol>${form.questions.map((q, i) => `<li><p class="q"><i>${i + 1}</i><bdi>${esc(q)}</bdi></p><p class="a"><bdi>${esc(r.answers[i] || '—')}</bdi></p></li>`).join('')}</ol>
+      <footer><span>Powered by Everything Shul</span><img src="/assets/logo.png" alt="Everything Shul" /></footer></section>`).join('');
     document.body.appendChild(box);
     document.body.classList.add('printing');
     const done = () => { box.remove(); document.body.classList.remove('printing'); window.removeEventListener('afterprint', done); };
     window.addEventListener('afterprint', done);
+    await Promise.all([...box.querySelectorAll('img')].map((img) => img.decode().catch(() => {})));
     window.print();
   }
   const sheetRows = (form, runs) => [['Name', 'Phone', 'Group', 'Date', 'Status', 'Mark', 'Comment', ...form.questions],
@@ -326,7 +354,7 @@
       body: `${groups.length ? `<div class="picks">${groups.map((g) => `<label class="pickrow"><input type="checkbox" name="g_${g.id}" /><span dir="auto">${esc(g.name)}</span><small>${plural(g.members, 'person', 'people')}</small></label>`).join('')}</div>` : ''}
         <label for="f-nums">Single numbers (optional, one per line)</label><textarea id="f-nums" name="numbers" rows="3"></textarea>
         <label class="check"><input type="checkbox" name="consent" /><span>The numbers I typed agreed to get text messages from me.</span></label>
-        <p class="fine">Each person gets the first question now. Every question and answer uses credits.${f.kind === 'test' ? ' People who already have this test are skipped.' : ''}</p>`,
+        <p class="fine">${f.kind === 'test' ? `Each person gets a text ${f.opens > Date.now() ? `on ${date(f.opens)}, when the test opens,` : 'now'} asking them to reply START TEST. Nothing starts until they do. People who already have this test are skipped.` : 'Each person gets the first question now.'} Every text uses credits.</p>`,
       submit: async (v) => {
         const to = { groups: groups.filter((g) => v[`g_${g.id}`]).map((g) => g.id), numbers: v.numbers.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean) };
         const bad = to.numbers.filter((x) => !phone10(x));
@@ -336,9 +364,9 @@
         if (to.numbers.length && !v.consent) throw new Error('Please tick that the numbers you typed agreed to get your texts.');
         picked = { ...to, consent: !!v.consent, people: c.recipients, total: c.total };
       } });
-    if (!sent || !await confirmBox(`Send this ${f.kind}?`, `<b>${plural(picked.people, 'person', 'people')}</b> get the first question now, using up to <b>${plural(picked.total, 'credit')}</b>. Each answer and next question uses more.`, 'Send now')) return;
+    if (!sent || !await confirmBox(`Send this ${f.kind}?`, `<b>${plural(picked.people, 'person', 'people')}</b> get ${f.kind === 'test' ? 'the invitation' : 'the first question'}, using up to <b>${plural(picked.total, 'credit')}</b>. Each answer and question uses more.`, f.kind === 'test' && f.opens > Date.now() ? 'Schedule' : 'Send now')) return;
     await call('/forms/send', { groups: picked.groups, numbers: picked.numbers, consent: picked.consent, form_id: f.id });
-    toast('On its way. Check History if anything does not arrive.'); await loadMe(); header();
+    toast(f.kind === 'test' && f.opens > Date.now() ? 'Scheduled. See History.' : 'On its way. Check History if anything does not arrive.'); await loadMe(); header();
   }
 
   function testingPlans(d) {
@@ -635,7 +663,7 @@
       const used = (b) => (b.status === 'canceled' || (b.status === 'failed' && !b.sent) ? 0 : (b.recipients - (b.failed || 0)) * b.credits_each + (b.fee || 0));
       frame('history', `${title('History', 'Every message, who it went to and what it used.')}
         ${broadcasts.length ? broadcasts.map((b) => `<article class="panel msg"><header><span class="status ${b.status}">${label[b.status] || esc(b.status)}</span><time>${date(b.send_at)}</time></header>
-          ${b.form_id ? '<p class="fine">A form (its first question)</p>' : ''}<p class="text" dir="auto">${esc(b.body)}</p>${b.image_url ? '<p class="fine">With a picture</p>' : ''}${b.reply_to ? `<p class="fine">Sent by text from ${fmt(b.reply_to)}${b.fee && used(b) ? `. Includes ${plural(b.fee, 'credit')} for the texts back and forth.` : ''}</p>` : ''}<p class="fine" dir="auto">To ${esc(to(b))}</p>
+          ${b.form_id ? '<p class="fine">From a form or test</p>' : ''}<p class="text" dir="auto">${esc(b.body)}</p>${b.image_url ? '<p class="fine">With a picture</p>' : ''}${b.reply_to ? `<p class="fine">Sent by text from ${fmt(b.reply_to)}${b.fee && used(b) ? `. Includes ${plural(b.fee, 'credit')} for the texts back and forth.` : ''}</p>` : ''}<p class="fine" dir="auto">To ${esc(to(b))}</p>
           <dl><div><dt>${b.status === 'scheduled' ? 'People' : 'Sent'}</dt><dd>${b.status === 'scheduled' ? num(b.recipients) : `${num(b.sent)} of ${num(b.recipients)}`}</dd></div><div><dt>Credits each</dt><dd>${num(b.credits_each)}</dd></div><div><dt>${b.status === 'scheduled' ? 'Will use' : 'Credits used'}</dt><dd>${num(used(b))}</dd></div></dl>
           ${b.failed ? `<p class="fine">${plural(b.failed, 'text')} failed; those credits were returned.</p>` : ''}${b.error ? `<p class="fine warn">${esc(b.error)}</p>` : ''}
           ${b.status === 'scheduled' && b.repeat_rule ? `<p class="fine">Repeats: ${esc(ruleText(JSON.parse(b.repeat_rule)))}</p>` : ''}
@@ -745,7 +773,6 @@
       const upgrade = own ? '' : `<section class="panel upgrade"><h2>Forms need your own number</h2><p>Forms do not work on our shared number. Upgrade to a number of your own for <b>${price()} a month</b>. You can write your forms now and send them once the number is set up.</p>
         ${me.account.num_agreed ? '<p class="fine">We have your request and will set it up. We will be in touch by email.</p>' : '<div class="row"><button class="btn" id="getnumber">Get your own number</button></div>'}</section>`;
       frame('forms', `${title('Forms', 'Ask questions by text, one at a time, and collect the answers.', `<button class="btn" id="new">${icon('plus')}New form</button>`)}
-        ${switcher('forms')}
         ${upgrade}
         <p class="fine">Every text in a form uses credits: each question you send and each answer that comes back. Do not ask for health, card, bank or Social Security information: this service is not HIPAA compliant.</p>
         ${forms.length ? `<div class="cards">${forms.map((f) => `<article class="panel card"><h2 dir="auto">${esc(f.name)}</h2><p class="count"><b>${num(f.answered)}</b> answered · ${plural(f.questions.length, 'question')}</p>
@@ -762,17 +789,24 @@
 
     async tests(params) {
       const n = seq, open = params.get('id');
+      if (!me.testing.on) {
+        frame('tests', `${title('Tests', 'Give tests by text and mark them here.')}<section class="panel soon"><h2>Coming soon</h2><p>Testing by text is not available yet.</p></section>`);
+        return;
+      }
       if (open) {
         const d = await call(`/forms/results?id=${encodeURIComponent(open)}`);
         if (n !== seq) return;
         const done = d.runs.filter((r) => r.status === 'done');
-        frame('forms', `${title(esc(d.form.name), `${plural(done.length, 'test')} submitted`, `<a class="btn-line" href="#tests">Back</a>`)}
-          ${done.length ? '<div class="row exports"><button class="btn sm" id="allpdf">All to PDF / print</button><button class="btn-line sm" id="allxlsx">All to Excel</button></div>' : ''}
-          ${d.runs.length ? d.runs.map((r) => `<article class="panel student"><header><div><h2 dir="auto">${esc(r.name || fmt(r.phone))}</h2><p class="fine">${fmt(r.phone)}${r.groups ? ' · ' + esc(r.groups) : ''} · ${date(r.at)}</p></div><p class="mark">${r.mark ? esc(r.mark) : STATE[r.status]}</p></header>
-            <details><summary>Answers</summary><ol class="answers">${d.form.questions.map((q, i) => `<li><b dir="auto">${esc(q)}</b><span dir="auto">${esc(r.answers[i] ?? '')}</span></li>`).join('')}</ol></details>
-            <div class="actions">${r.status === 'done' ? `<button class="btn sm" data-mark="${r.id}">${r.mark ? 'Change mark' : 'Mark'}</button>` : ''}<button class="btn-line sm" data-pdf="${r.id}">PDF / print</button><button class="btn-line sm" data-xlsx="${r.id}">Excel</button><button class="btn-ghost sm danger" data-rm="${r.id}">Delete</button></div></article>`).join('')
-            : empty('No students yet', 'Tests show up here as students take them.')}`);
+        const who = (r) => esc(r.name || fmt(r.phone));
+        const answers = (r) => `<details><summary>Answers</summary><ol class="answers">${d.form.questions.map((q, i) => `<li><b dir="auto">${esc(q)}</b><span dir="auto">${esc(r.answers[i] ?? '')}</span></li>`).join('')}</ol></details>`;
+        const buttons = (r) => `<div class="actions">${r.status === 'done' ? `<button class="btn sm" data-mark="${r.id}">${r.mark ? 'Change mark' : 'Mark'}</button>` : ''}<button class="btn-line sm" data-pdf="${r.id}">PDF</button><button class="btn-line sm" data-xlsx="${r.id}">Excel</button><button class="btn-ghost sm danger" data-rm="${r.id}">Delete</button></div>`;
+        const body = !d.runs.length ? empty('No students yet', 'They show up here when you send the test or they text its keyword.')
+          : layout() === 'list' ? `<div class="panel flush tests">${table(['Student', 'Phone', 'Group', 'Date', 'Status', 'Mark', ''], d.runs.map((r) => `<tr><td dir="auto"><b>${who(r)}</b>${answers(r)}</td><td class="nowrap">${fmt(r.phone)}</td><td dir="auto">${esc(r.groups || '')}</td><td class="nowrap">${date(r.at)}</td><td>${STATE[r.status]}</td><td class="nowrap"><b>${esc(r.mark || '')}</b></td><td>${buttons(r)}</td></tr>`), '')}</div>`
+          : d.runs.map((r) => `<article class="panel student"><header><div><h2 dir="auto">${who(r)}</h2><p class="fine">${fmt(r.phone)}${r.groups ? ' · ' + esc(r.groups) : ''} · ${date(r.at)}</p></div><p class="mark">${r.mark ? esc(r.mark) : STATE[r.status]}</p></header>${answers(r)}${buttons(r)}</article>`).join('');
+        frame('tests', `${title(esc(d.form.name), `${plural(done.length, 'test')} submitted`, `<a class="btn-line" href="#tests">Back</a>`)}
+          <div class="row exports">${d.runs.length ? layoutPick() : ''}${done.length ? '<button class="btn sm" id="allpdf">All to PDF</button><button class="btn-line sm" id="allxlsx">All to Excel</button>' : ''}</div>${body}`);
         const find = (id) => d.runs.find((r) => r.id === id);
+        layoutWire();
         if (done.length) {
           on('#allpdf', 'click', async () => printTests(d.form, done));
           on('#allxlsx', 'click', async () => window.ESXlsx.save(sheetRows(d.form, done), `${d.form.name} - all`));
@@ -780,21 +814,25 @@
         on('[data-pdf]', 'click', async (b) => printTests(d.form, [find(b.dataset.pdf)]));
         on('[data-xlsx]', 'click', async (b) => { const r = find(b.dataset.xlsx); window.ESXlsx.save(oneSheet(d.form, r), `${d.form.name} - ${r.name || fmt(r.phone)}`); });
         on('[data-mark]', 'click', async (b) => { if (await markDialog(d.form, find(b.dataset.mark))) { await loadMe(); route(); } });
-        on('[data-rm]', 'click', async (b) => { if (!await confirmBox('Delete this student’s test?', 'Their answers and mark are deleted. They can then take the test again.', 'Delete', true)) return; await call('/forms/run-delete', { run_id: b.dataset.rm }); toast('Deleted.'); route(); });
+        on('[data-rm]', 'click', async (b) => { if (!await confirmBox('Delete this student’s test?', 'Their answers and mark are deleted. The test can then be sent to them again.', 'Delete', true)) return; await call('/forms/run-delete', { run_id: b.dataset.rm }); toast('Deleted.'); route(); });
         return;
       }
       const [{ forms: tests }, { groups }] = await Promise.all([call('/forms?kind=test'), call('/groups')]);
       if (n !== seq) return;
       const own = me.account.own_number, left = testingLeft();
-      frame('forms', `${title('Tests', 'Students answer by text. You mark them here.', `<button class="btn" id="new">${icon('plus')}New test</button>`)}
-        ${switcher('tests')}
+      const status = (f) => (f.closes && f.closes <= Date.now() ? 'Ended' : f.opens && f.opens > Date.now() ? 'Not open yet' : 'Open');
+      const how = (f) => (f.keyword ? (own ? `Text <b>${esc(f.keyword)}</b> to ${fmt(own)}` : `Keyword <b>${esc(f.keyword)}</b>`) : '—');
+      const buttons = (f) => `<div class="actions"><button class="btn sm" data-sendform="${f.id}"${own && status(f) !== 'Ended' ? '' : ' disabled'}>Send</button><a class="btn-line sm" href="#tests?id=${f.id}">Results</a><button class="btn-line sm" data-edit="${f.id}">Edit</button><button class="btn-ghost sm danger" data-del="${f.id}">Delete</button></div>`;
+      const body = !tests.length ? empty('No tests yet', 'Write the questions, then send the test or give students its keyword.')
+        : layout() === 'list' ? `<div class="panel flush tests">${table(['Test', 'Status', 'Starts', 'Ends', 'Keyword', 'Submitted', 'To mark', ''], tests.map((f) => `<tr><td dir="auto"><b>${esc(f.name)}</b><br><span class="fine">${plural(f.questions.length, 'question')}</span></td><td>${status(f)}</td><td class="nowrap">${stamp(f.opens)}</td><td class="nowrap">${stamp(f.closes)}</td><td>${how(f)}</td><td>${num(f.answered)}</td><td>${num(f.unmarked)}</td><td>${buttons(f)}</td></tr>`), '')}</div>`
+        : `<div class="cards">${tests.map((f) => `<article class="panel card"><h2 dir="auto">${esc(f.name)}</h2><p class="count"><b>${num(f.answered)}</b> submitted · ${plural(f.questions.length, 'question')}${f.unmarked ? ` · ${num(f.unmarked)} to mark` : ''}</p>
+            <p class="fine">${status(f)}${f.opens ? ` · starts ${date(f.opens)}` : ''}${f.closes ? ` · ends ${date(f.closes)}` : ''}</p><p class="join${f.keyword && own ? '' : ' none'}">${f.keyword ? how(f) : 'No keyword'}</p>${buttons(f)}</article>`).join('')}</div>`;
+      frame('tests', `${title('Tests', 'Students answer by text. You mark them here.', `<button class="btn" id="new">${icon('plus')}New test</button>`)}
         ${own ? '' : upgradeBox('Tests')}
         <section class="panel"><h2>Testing plan</h2><p>${left || 'Testing is a paid feature. Choose a plan before your students start.'}</p><div class="row"><a class="btn-line sm" href="#billing?testing=1">${left ? 'Plans' : 'See plans'}</a></div></section>
-        <p class="fine">Every question and answer also uses credits. Do not collect health or other sensitive information. For students under 18 you need their parents’ permission.</p>
-        ${tests.length ? `<div class="cards">${tests.map((f) => `<article class="panel card"><h2 dir="auto">${esc(f.name)}</h2><p class="count"><b>${num(f.answered)}</b> submitted · ${plural(f.questions.length, 'question')}${f.unmarked ? ` · ${num(f.unmarked)} to mark` : ''}</p>
-          <p class="join${f.keyword && own ? '' : ' none'}">${f.keyword ? (own ? `Text <b>${esc(f.keyword)}</b> to ${fmt(own)}` : `Keyword <b>${esc(f.keyword)}</b> works once you have your own number`) : 'No keyword'}</p>
-          <div class="actions"><button class="btn sm" data-sendform="${f.id}"${own ? '' : ' disabled'}>Send</button><a class="btn-line sm" href="#tests?id=${f.id}">Results</a><button class="btn-line sm" data-edit="${f.id}">Edit</button><button class="btn-ghost sm danger" data-del="${f.id}">Delete</button></div></article>`).join('')}</div>`
-          : empty('No tests yet', 'Write the questions, then send the test or give students its keyword.')}`);
+        <p class="fine">Every text in a test uses credits. Do not collect health or other sensitive information. For students under 18 you need their parents’ permission.</p>
+        ${tests.length ? layoutPick() : ''}${body}`);
+      layoutWire();
       if ($('#getnumber')) on('#getnumber', 'click', askNumber);
       on('#new', 'click', async () => { if (await formEditor(null, 'test')) { toast('Saved.'); route(); } });
       on('[data-edit]', 'click', async (b) => { if (await formEditor(tests.find((f) => f.id === b.dataset.edit))) { toast('Saved.'); route(); } });

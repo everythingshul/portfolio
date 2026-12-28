@@ -161,11 +161,11 @@ async function createBroadcast(env, a, b) {
 
 // Sending a form is a message of its first question; History, credits and refunds work as for any message.
 async function sendForm(env, a, b) {
-  const f = await forms.formForSend(env, a, b.form_id);
-  const { id: bid } = await createBroadcast(env, a, { groups: b.groups, numbers: b.numbers, consent: b.consent, body: forms.question(f, 0) });
-  // A test is taken once, so sending it again skips the students who already have it.
-  await run(env, `UPDATE broadcasts SET form_id = ?, targets = json_set(targets, '$.x', json(?)) WHERE id = ?`, f.id,
-    JSON.stringify(f.kind === 'test' ? (await all(env, 'SELECT phone FROM form_runs WHERE form_id = ?', f.id)).map((r) => r.phone) : []), bid);
+  const f = await forms.formForSend(env, a, b.form_id), test = f.kind === 'test';
+  // A test goes out as an invitation (at its opening time, if that is still ahead); a form starts with its first question.
+  const { id: bid } = await createBroadcast(env, a, { groups: b.groups, numbers: b.numbers, consent: b.consent,
+    body: test ? forms.invite(a, f) : forms.question(f, 0), ...(test && f.opens > Date.now() ? { send_at: f.opens } : {}) });
+  await run(env, 'UPDATE broadcasts SET form_id = ? WHERE id = ?', f.id, bid);
   return { id: bid };
 }
 
@@ -193,7 +193,7 @@ export async function portalRoutes(env, request, a, path, url, b) {
       own_number: activeNumber(a), num_status: a.num_status, num_until: a.num_until, num_agreed: !!a.num_agreed, payg: !!a.payg, reload: a.reload_cents,
       plan_id: a.plan_id, plan: a.plan_name, price: a.sub_price, sub_status: a.sub_status, period_end: a.period_end }, counts,
       number: activeNumber(a) || s.sms_number, number_cents: NUMBER_CENTS,
-      testing: { status: a.test_status, until: a.test_until, plan: a.test_plan_name, plan_id: a.test_plan_id, price: a.test_price, students: a.test_students, tests: a.test_tests }, trusted: await all(env, 'SELECT phone, name FROM trusted WHERE account_id = ? ORDER BY created', a.id),
+      testing: { on: await forms.onSale(env, a), status: a.test_status, until: a.test_until, plan: a.test_plan_name, plan_id: a.test_plan_id, price: a.test_price, students: a.test_students, tests: a.test_tests }, trusted: await all(env, 'SELECT phone, name FROM trusted WHERE account_id = ? ORDER BY created', a.id),
       pricing: { payg_enabled: s.payg_enabled === '1', rate: Number(s.payg_rate_cents), min: Number(s.topup_min_cents), mms: Number(s.mms_credits), gsm: Number(s.gsm_chars), uni: Number(s.uni_chars) } };
   }
   if (path === '/resend') { await limit(env, 'verify:' + a.id, 3, 36e5); await sendVerify(env, a); return { ok: true }; }
