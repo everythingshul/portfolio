@@ -22,7 +22,7 @@ Pages: `/sms/` (public), `/sms/portal/` (customers), `/sms/admin/` (owner). This
 - A declined number charge is retried once after 5 minutes, then the number stops and the customer and owner are emailed.
 - Forms (`forms.js`, question types and checks in `questions.js`): only with an own number. Up to 10 questions, started by keyword or sent from the portal (a broadcast with `form_id`). Every text both ways uses credits. Answers are the one kind of incoming text a customer sees.
 - Tests (`forms.kind = 'test'`, same tables and builder as forms): BACK, a review of all answers, edit by number, SUBMIT. Paid through test plans in the admin's Packages (`test_monthly`, `test_students`, `test_tests`; `takeSeats` in billing.js). Marking texts the student only when ticked. A test's questions are locked once it has been sent or started. Sending a test texts an invitation; the student replies START TEST. `opens`/`closes` bound answering; `nudge_mins`/`nudge_msg` send one reminder. Until a test plan is active the portal shows Coming soon.
-- Signature (`signed()` in `lib.js`): `Sent with everythingshul.com/sms` goes under each person's first message from an account and under every reply from the shared number, only when it adds no credit. The portal preview does not show it; the terms do.
+- Signature (`signed()` in `lib.js`): `Sent with everythingshul.com/sms` goes under each person's first message from an account and under every reply from the shared number, only when it adds no credit, and never for an account that bought a one-time package and has no monthly plan (`noLink()`). The portal preview does not show it; the terms do.
 - US and Canada numbers only.
 
 ## Free plan limits

@@ -59,6 +59,9 @@ export const fullText = (org, body) => `${org}: ${body}`;
 // A picture costs the text itself plus a fixed extra.
 export const creditsFor = (s, text, image) => measure(s, text).parts + (image ? Number(s.mms_credits) : 0);
 
+// Accounts on one-time packages (bought one, no monthly plan) send without our link.
+export const noLink = async (env, aid) => !!aid && !!(await first(env, `SELECT 1 x FROM accounts a WHERE a.id = ? AND a.sub_status IS NULL
+  AND EXISTS (SELECT 1 FROM payments p WHERE p.account_id = a.id AND p.kind = 'onetime' AND p.status = 'paid')`, aid));
 // Our link, added under a message only when it does not add a credit, however long the message is.
 export const SIGNATURE = '\nSent with everythingshul.com/sms';
 export const signed = (s, text, image) => (!/everythingshul\.com/i.test(text) && creditsFor(s, text + SIGNATURE, image) === creditsFor(s, text, image) ? text + SIGNATURE : text);

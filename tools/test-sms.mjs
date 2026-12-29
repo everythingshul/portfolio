@@ -60,7 +60,7 @@ world.texts.length = 0; world.smsFail.add('8455550102');
 await api('/broadcasts/create', { groups: [gid], body: 'Mincha 6:15' }, token);
 await t.drain();
 assert.equal(world.texts.length, 2);
-assert.equal(world.texts[0].message, 'Shul A: Mincha 6:15\nSent with everythingshul.com/sms');
+assert.equal(world.texts[0].message, 'Shul A: Mincha 6:15');   // bought a one-time package: no link
 assert.equal((await api('/me', null, token)).account.purchased, 98);
 assert.equal((await api('/broadcasts', null, token)).broadcasts[0].sent, 2);
 world.smsFail.clear();
@@ -402,6 +402,10 @@ assert.equal(signed(S_, 'Hi', 'pic'), 'Hi' + SIGNATURE);
 assert.equal(signed(S_, 'x'.repeat(200)), 'x'.repeat(200) + SIGNATURE);
 assert.equal(signed(S_, 'x'.repeat(300)), 'x'.repeat(300));
 assert.equal(signed(S_, 'see everythingshul.com'), 'see everythingshul.com');
+db.prepare('DELETE FROM messages').run(); db.prepare('UPDATE accounts SET sub_status = NULL, own_number = NULL, num_status = NULL, purchased_credits = 100 WHERE id = ?').run(aid);
+db.prepare("INSERT INTO payments (id, account_id, kind, amount_cents, status, created) VALUES ('once', ?, 'onetime', 100, 'paid', 1)").run(aid);
+world.texts.length = 0; await api('/broadcasts/create', one1, token); await t.drain(); assert.ok(!world.texts[0].message.includes('everythingshul'), 'one-time package: no link');
+db.prepare("DELETE FROM payments WHERE kind = 'onetime'").run();
 db.prepare('DELETE FROM inbound').run(); db.prepare('DELETE FROM attempts').run(); db.prepare('DELETE FROM messages').run(); db.prepare('DELETE FROM broadcasts').run();
 db.prepare('UPDATE accounts SET own_number = NULL, num_status = NULL, purchased_credits = 100, payg = 0 WHERE id = ?').run(aid);
 for (const want of [true, false]) { world.texts.length = 0; await api('/broadcasts/create', one1, token); await t.drain(); assert.equal(world.texts[0].message.endsWith(SIGNATURE), want, 'first=' + want); }
