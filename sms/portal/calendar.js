@@ -7,13 +7,18 @@ window.ESCal = (() => {
   const english = (s, o) => asDate(s).toLocaleDateString('en-US', o);
   const { esc } = window.ES;
 
+  // Only these are marked: Rosh Hashana, Yom Kippur, Sukkos (with Shmini Atzeres and Simchas Torah), Chanuka, Purim,
+  // Tu B'Shvat, Pesach, Shavuos, fast days and Rosh Chodesh. No Erev days, minor days or special Shabbosim.
+  const SHOWN = /^(Rosh Hashana(?! LaBehemot)|Yom Kippur$|Sukkot |Shmini Atzeret|Simchat Torah|Chanukah: (?!1 Candle)|Purim$|Tu BiShvat|Pesach [IV]|Shavuot|Rosh Chodesh|Tzom |Asara B|Tish.a B|Ta.anit )/;
+  const spell = (t) => t.replace(/^Chanukah.*/, 'Chanuka').replace('Sukkot', 'Sukkos').replace('Shavuot', 'Shavuos').replace('Atzeret', 'Atzeres').replace('Simchat', 'Simchas').replace('Ta’anit', 'Ta’anis').replace("Ta'anit", "Ta'anis").replace('BiShvat', 'B’Shvat');
+
   async function load(y, m) {
     const key = `${y}-${pad(m + 1)}`;
     if (months.has(key)) return months.get(key);
     const range = `start=${iso(y, m, 1)}&end=${iso(y, m, new Date(y, m + 1, 0).getDate())}`;
     const get = async (path) => { const r = await fetch('https://www.hebcal.com/' + path); if (!r.ok) throw new Error('hebcal'); return r.json(); };
-    const [conv, hol] = await Promise.all([get(`converter?cfg=json&g2h=1&${range}`), get(`hebcal?cfg=json&v=1&maj=on&min=on&mod=off&nx=on&mf=on&ss=on&s=off&${range}`)]);
-    const data = { days: conv.hdates || {}, events: hol.items || [] };
+    const [conv, hol] = await Promise.all([get(`converter?cfg=json&g2h=1&${range}`), get(`hebcal?cfg=json&v=1&maj=on&min=on&mod=off&nx=on&mf=on&ss=off&s=off&${range}`)]);
+    const data = { days: conv.hdates || {}, events: (hol.items || []).filter((e) => SHOWN.test(e.title)).map((e) => ({ ...e, title: spell(e.title) })) };
     months.set(key, data);
     return data;
   }
