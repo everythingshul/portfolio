@@ -235,6 +235,7 @@ dialog.cal { width: min(560px, calc(100vw - 20px)); max-width: none; padding: 0;
 .cal footer a { color: var(--ink-2); text-decoration: underline; }
 .datebtn { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: 44px; padding: 10px 13px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .daterow .datebtn { flex: 1 1 200px; width: auto; }
+.datebtn svg { width: 18px; height: 18px; flex: none; }
 .wish { margin-top: 28px; }
 @media (max-width: 480px) {
   .cal .in { padding: 10px; }
