@@ -439,6 +439,7 @@
             <div class="bar"><i id="m-bar"></i></div>
             <p class="fine" id="m-rule"></p>
             <div class="row"><label class="btn-line sm filebtn">${icon('image')}<span id="picname">${draft.image ? esc(draft.imageName) : 'Add a picture'}</span><input id="pic" type="file" accept="image/jpeg,image/png,image/gif" /></label><button type="button" class="btn-ghost sm" id="nopic"${draft.image ? '' : ' hidden'}>Remove picture</button></div>
+            ${me.account.own_number && !me.account.house ? `<label class="check"><input type="checkbox" id="useheader"${draft.noheader ? '' : ' checked'} /><span>Start with “<bdi>${esc(me.account.org)}</bdi>: ”</span></label><p class="fine">If you turn it off, make sure your message still says who it is from.</p>` : ''}
           </section>
           ${me.account.house ? `<section class="panel"><h2>Branding (required)</h2><p class="fine">This is exactly what people get with each choice.</p>${brandFields(draft.brand)}</section>` : ''}
           <section class="panel"><h2><i>3</i>When</h2>
@@ -455,9 +456,9 @@
 
       let people = 0, counting = false, stopped = 0, timer, ticket = 0, uploading = false;
       const house = me.account.house;
-      const shown = () => { const body = tidy(draft.body); return house ? branded(body, draft.brand || 'header') : body ? `${me.account.org}: ${body}` : me.account.org; };
+      const shown = () => { const body = tidy(draft.body); return house ? branded(body, draft.brand || 'header') : me.account.own_number && draft.noheader ? body : body ? `${me.account.org}: ${body}` : me.account.org; };
       const each = () => measure(shown()).parts + (draft.image ? me.pricing.mms : 0);
-      const data = () => ({ groups: [...draft.groups], numbers: [...draft.numbers.keys()], body: draft.body, image_url: draft.image, brand: draft.brand });
+      const data = () => ({ groups: [...draft.groups], numbers: [...draft.numbers.keys()], body: draft.body, image_url: draft.image, brand: draft.noheader && !house ? 'noheader' : draft.brand });
       // Everything that depends on the text is worked out right here, on every keystroke.
       function paint() {
         if (n !== seq) return;
@@ -466,7 +467,7 @@
         $('#m-left').innerHTML = `<b>${num(m.length)}</b> characters${m.unicode ? ' (Hebrew or emoji)' : ''}`;
         $('#m-right').innerHTML = `<b>${plural(e, 'credit')}</b> per person${people && !counting ? ` · <b>${num(total)}</b> total` : ''} · ${num(room)} left`;
         $('#m-bar').style.width = `${Math.min(100, ((m.length - (m.parts - 1) * m.per) / m.per) * 100)}%`;
-        $('#m-rule').textContent = `${m.per} characters per credit${m.unicode ? ' because of the Hebrew or emoji' : ''}. ${house ? 'Any header and footer you choose count too.' : `“${me.account.org}: ” is added at the start and counts.`}${draft.image ? ` The picture adds ${plural(me.pricing.mms, 'credit')}.` : ''}`;
+        $('#m-rule').textContent = `${m.per} characters per credit${m.unicode ? ' because of the Hebrew or emoji' : ''}. ${house ? 'Any header and footer you choose count too.' : me.account.own_number && draft.noheader ? '' : `“${me.account.org}: ” is added at the start and counts.`}${draft.image ? ` The picture adds ${plural(me.pricing.mms, 'credit')}.` : ''}`;
         $('#preview').textContent = house && !draft.brand ? 'Choose the branding under your message.' : text;
         if (house) { brandSamples(app, tidy(draft.body), draft.image); }
         if (draft.image && (!house || draft.brand)) { const img = new Image(); img.src = draft.image; img.alt = 'Your picture'; $('#preview').prepend(img); }
@@ -586,6 +587,7 @@
       on('[data-when]', 'click', async (b) => { draft.mode = b.dataset.when; whenFields(); paint(); });
       on('input[name=g]', 'change', async (el) => { if (el.checked) draft.groups.add(el.value); else draft.groups.delete(el.value); recount(); });
       $('#body').addEventListener('input', (e) => { draft.body = e.target.value; paint(); });
+      $('#useheader')?.addEventListener('change', (e) => { draft.noheader = !e.target.checked; paint(); });
       on('input[name=brand]', 'change', async (el) => { draft.brand = el.value; paint(); });
       $('#consent').addEventListener('change', (e) => { draft.consent = e.target.checked; });
       on('#pic', 'change', async (el) => {

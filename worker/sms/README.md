@@ -24,7 +24,7 @@ Pages: `/sms/` (public), `/sms/portal/` (customers), `/sms/admin/` (owner). This
 - Tests (`forms.kind = 'test'`, same tables and builder as forms): BACK, a review of all answers, edit by number, SUBMIT. Paid through test plans in the admin's Packages (`test_monthly`, `test_students`, `test_tests`; `takeSeats` in billing.js). Marking texts the student only when ticked. A test's questions are locked once it has been sent or started. Sending a test texts an invitation; the student replies START TEST. `opens`/`closes` bound answering; `nudge_mins`/`nudge_msg` send one reminder. Until a test plan is active the portal shows Coming soon.
 - Signature (`signed()` in `lib.js`): `Sent with everythingshul.com/sms` goes under each person's first message from an account and under every reply from the shared number, only when it adds no credit, and never for an account that bought a one-time package and has no monthly plan (`noLink()`). The portal preview does not show it; the terms do.
 - Planned API (owner's rule): pay-as-you-go accounts get the link only on messages not sent through the API, so API sends for them must go without it.
-- The owner's own account (`house`) must choose the branding of every broadcast (header and footer, header, none; `branded()`), so it does not send by text.
+- The owner's own account (`house`) must choose the branding of every broadcast (header and footer, header, none; `branded()`), so it does not send by text. Accounts with their own number may leave their name off a broadcast (`noheader`).
 - US and Canada numbers only.
 
 ## Free plan limits

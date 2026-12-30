@@ -124,7 +124,7 @@ async function composeInfo(env, a, b) {
   const targets = JSON.stringify({ g: ids(b.groups), n: numbers });
   const n = (await first(env, `SELECT COUNT(*) c FROM (${audienceSql})`, a.id, targets)).c;
   const stopped = numbers.length ? (await first(env, 'SELECT COUNT(*) c FROM optouts WHERE phone IN (SELECT value FROM json_each(?))', JSON.stringify(numbers))).c : 0;
-  const brand = a.house ? (BRANDS.includes(b.brand) ? b.brand : '') : null;
+  const brand = a.house ? (BRANDS.includes(b.brand) ? b.brand : '') : b.brand === 'noheader' && activeNumber(a) ? 'noheader' : null;
   const text = branded(a, { body, brand }), each = creditsFor(s, text, b.image_url), m = measure(s, text);
   return { s, brand, body, targets, numbers, recipients: n, stopped, each, total: n * each, parts: m.parts, length: m.length };
 }

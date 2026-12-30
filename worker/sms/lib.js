@@ -59,6 +59,7 @@ export const fullText = (org, body) => (body ? `${org}: ${body}` : org);
 // What a broadcast actually says. The owner's account chooses the branding per message (brand: both, header, none);
 // everyone else always gets their organization's name.
 export const branded = (a, b) => {
+  if (b.brand === 'noheader') return b.body;   // an account with its own number may leave its name off
   if (!b.brand) return fullText(a.org, b.body);
   const text = b.brand === 'none' ? b.body : fullText(a.org, b.body);
   return b.brand === 'both' ? text + SIGNATURE : text;

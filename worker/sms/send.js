@@ -42,6 +42,7 @@ async function start(env, b) {
     if (!n) throw fail('Nobody to send to.');
     const sender = activeNumber(a) || null;
     if (b.form_id && !sender) throw fail('Forms need your own number. You were not charged.');
+    if (b.brand === 'noheader' && !sender) b.brand = null;   // the shared number always says who it is
     const text = branded(a, b), each = creditsFor(s, text, b.image_url);
     if (form?.kind === 'test' && !await takeSeats(env, a, form, n, true)) throw fail(`Your testing plan does not cover ${n} ${n === 1 ? 'student' : 'students'}. You were not charged.`, 402);
     const from = await reserve(env, a.id, n * each + b.fee, `Sent to ${n} ${n === 1 ? 'person' : 'people'}, ${each} each${b.fee ? `, plus ${b.fee} for texting it in` : ''}: “${b.body.length > 40 ? b.body.slice(0, 40) + '…' : b.body}”`);
@@ -57,7 +58,7 @@ async function start(env, b) {
       ] : []),
       stmt(env, `INSERT INTO messages (broadcast_id, account_id, phone, body, image_url, sender) SELECT ?3, ?1, t.phone,
         CASE WHEN EXISTS (SELECT 1 FROM messages m WHERE m.account_id = ?1 AND m.phone = t.phone AND m.status != 'failed') THEN ?4 ELSE ?8 END, ?5, ?7 FROM (${audienceSql}) t LIMIT ?6`,
-        a.id, b.targets, b.id, text, b.image_url, n, sender, b.brand || (await noLink(env, a.id)) ? text : signed(s, text, b.image_url)),
+        a.id, b.targets, b.id, text, b.image_url, n, sender, (b.brand && b.brand !== 'noheader') || (await noLink(env, a.id)) ? text : signed(s, text, b.image_url)),
     ]);
   } catch (e) {
     await run(env, `UPDATE broadcasts SET status = 'failed', error = ? WHERE id = ?`, e.message, b.id);
