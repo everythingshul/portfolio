@@ -46,7 +46,7 @@ export async function adminRoutes(env, method, path, url, b) {
     if (Object.keys(out).length) await env.DB.batch(Object.entries(out).map(([k, v]) => stmt(env, 'INSERT INTO settings (k, v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', k, v)));
     return { ok: true };
   }
-  if (path === '/admin/plans' && method === 'GET') return { plans: await all(env, 'SELECT * FROM plans ORDER BY type, sort, price_cents') };
+  if (path === '/admin/plans' && method === 'GET') return { plans: await all(env, 'SELECT * FROM plans ORDER BY sort, price_cents') };
   if (path === '/admin/plans') {
     const type = ['monthly', 'onetime', 'test_monthly', 'test_students', 'test_tests'].includes(b.type) ? b.type : 'onetime';
     const p = [type, oneLine(b.name, 40), int(b.price_cents, 50, 1e8, 'price'), type === 'test_monthly' ? 0 : int(b.credits, 1, 1e8, type === 'test_students' ? 'number of students' : type === 'test_tests' ? 'number of tests' : 'credits'), oneLine(b.blurb, 120), b.active ? 1 : 0, int(b.sort || 0, 0, 1000, 'order')];

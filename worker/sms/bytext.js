@@ -67,6 +67,7 @@ export async function handleSender(env, a, { from, body, media, voice, words }) 
   if (word === 'SEND' || word === 'NO' || word === 'YES') {
     if (!d) return say('Nothing is waiting to be sent. Text the message you want to send.', 'nothing waiting');
   }
+  if (a.house) return say('Send from the portal, where you choose the branding for each message.', 'refused');
   if (voice) return say('Only text and pictures can be sent this way.', 'refused');
   if (!body && !media) return '';
 

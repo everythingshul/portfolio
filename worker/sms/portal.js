@@ -1,5 +1,5 @@
 // What a signed-in customer can do. Incoming texts are never returned from here.
-import { fail, id, sha, clean, oneLine, phone10, all, first, run, stmt, settings, limit, email, safeEqual, fullText, measure, creditsFor, credits, activeNumber, NUMBER_CENTS } from './lib.js';
+import { fail, id, sha, clean, oneLine, phone10, all, first, run, stmt, settings, limit, email, safeEqual, branded, measure, creditsFor, credits, activeNumber, NUMBER_CENTS } from './lib.js';
 import * as forms from './forms.js';
 import * as bill from './billing.js';
 import { audienceSql, RESERVED } from './send.js';
@@ -116,6 +116,7 @@ async function addContacts(env, a, b) {
   return { added: rows.size, skipped };
 }
 
+const BRANDS = ['both', 'header', 'custom', 'none'];
 async function composeInfo(env, a, b) {
   const s = await settings(env);
   const body = clean(b.body, 1200);
@@ -123,18 +124,21 @@ async function composeInfo(env, a, b) {
   const targets = JSON.stringify({ g: ids(b.groups), n: numbers });
   const n = (await first(env, `SELECT COUNT(*) c FROM (${audienceSql})`, a.id, targets)).c;
   const stopped = numbers.length ? (await first(env, 'SELECT COUNT(*) c FROM optouts WHERE phone IN (SELECT value FROM json_each(?))', JSON.stringify(numbers))).c : 0;
-  const text = fullText(a.org, body), each = creditsFor(s, text, b.image_url), m = measure(s, text);
-  return { s, body, targets, numbers, recipients: n, stopped, each, total: n * each, parts: m.parts, length: m.length };
+  const brand = a.house ? (BRANDS.includes(b.brand) ? b.brand : '') : null, header = brand === 'custom' ? oneLine(b.header, 40).replace(/\s*:$/, '') : null;
+  const text = branded(a, { body, brand, header }), each = creditsFor(s, text, b.image_url), m = measure(s, text);
+  return { s, brand, header, body, targets, numbers, recipients: n, stopped, each, total: n * each, parts: m.parts, length: m.length };
 }
 
 async function createBroadcast(env, a, b) {
   if (!a.verified) throw fail('Confirm your email first (check your inbox).', 403);
   if (a.status !== 'active') throw fail('Your account is suspended. Contact us.', 403);
   const c = await composeInfo(env, a, b);
-  if (!c.body) throw fail('Write a message.');
   if (!c.recipients) throw fail('Choose a group with people in it, or add a number.');
   if (c.numbers.length && !b.consent) throw fail('Please confirm the people you typed in agreed to get your texts.');
   const image = b.image_url && /^https:\/\/[^\s"'<>]+$/.test(b.image_url) ? b.image_url : null;
+  if (!c.body && !image) throw fail('Write a message or add a picture.');
+  if (a.house && !c.brand) throw fail('Choose the branding for this message.');
+  if (c.brand === 'custom' && !c.header) throw fail('Type your header.');
   // When: now, one time, several chosen dates, or a repeating rule.
   const rule = b.repeat ? cleanRule({ ...b.repeat, tz: a.tz || ZONE }) : null;
   let times = [];
@@ -154,8 +158,8 @@ async function createBroadcast(env, a, b) {
   const have = credits(a);
   if (c.total > have && !bill.autoOn(a, c.s)) throw fail(`Not enough credits: this needs ${c.total}, you have ${have}.`, 402);
   const made = times.map((t) => ({ id: id(), t }));
-  await env.DB.batch(made.map((m) => stmt(env, `INSERT INTO broadcasts (id, account_id, body, image_url, targets, send_at, status, recipients, credits_each, created, repeat_rule) VALUES (?,?,?,?,?,?,'scheduled',?,?,?,?)`,
-    m.id, a.id, c.body, image, c.targets, m.t, c.recipients, c.each, Date.now(), rule && JSON.stringify(rule))));
+  await env.DB.batch(made.map((m) => stmt(env, `INSERT INTO broadcasts (id, account_id, body, image_url, targets, send_at, status, recipients, credits_each, created, repeat_rule, brand, header) VALUES (?,?,?,?,?,?,'scheduled',?,?,?,?,?,?)`,
+    m.id, a.id, c.body, image, c.targets, m.t, c.recipients, c.each, Date.now(), rule && JSON.stringify(rule), c.brand, c.header)));
   return { id: made[0].id, send_at: made[0].t, count: made.length };
 }
 
@@ -163,7 +167,7 @@ async function createBroadcast(env, a, b) {
 async function sendForm(env, a, b) {
   const f = await forms.formForSend(env, a, b.form_id), test = f.kind === 'test';
   // A test goes out as an invitation (at its opening time, if that is still ahead); a form starts with its first question.
-  const { id: bid } = await createBroadcast(env, a, { groups: b.groups, numbers: b.numbers, consent: b.consent,
+  const { id: bid } = await createBroadcast(env, a, { groups: b.groups, numbers: b.numbers, consent: b.consent, brand: b.brand, header: b.header,
     body: test ? forms.invite(a, f) : forms.question(f, 0), ...(test && f.opens > Date.now() ? { send_at: f.opens } : {}) });
   await run(env, 'UPDATE broadcasts SET form_id = ? WHERE id = ?', f.id, bid);
   return { id: bid };
@@ -189,7 +193,7 @@ export async function portalRoutes(env, request, a, path, url, b) {
     const counts = await first(env, `SELECT (SELECT COUNT(*) FROM contacts WHERE account_id = ?1) contacts, (SELECT COUNT(*) FROM groups WHERE account_id = ?1) groups,
       (SELECT COALESCE(SUM(sent),0) FROM broadcasts WHERE account_id = ?1) sent, (SELECT COUNT(*) FROM broadcasts WHERE account_id = ?1 AND status = 'scheduled') scheduled,
       (SELECT COALESCE(-SUM(delta),0) FROM ledger WHERE account_id = ?1 AND at > ?2 AND (reason LIKE 'Sent%' OR reason LIKE 'Returned%')) used30`, a.id, Date.now() - 30 * 864e5);
-    return { account: { email: a.email, name: a.name, org: a.org, verified: !!a.verified, status: a.status, monthly: a.monthly_credits, purchased: a.purchased_credits, topup: a.topup_credits, tz: a.tz || ZONE, sms_topup: !!a.sms_topup,
+    return { account: { email: a.email, name: a.name, org: a.org, verified: !!a.verified, status: a.status, house: !!a.house, monthly: a.monthly_credits, purchased: a.purchased_credits, topup: a.topup_credits, tz: a.tz || ZONE, sms_topup: !!a.sms_topup,
       own_number: activeNumber(a), num_status: a.num_status, num_until: a.num_until, num_agreed: !!a.num_agreed, payg: !!a.payg, reload: a.reload_cents,
       plan_id: a.plan_id, plan: a.plan_name, price: a.sub_price, sub_status: a.sub_status, period_end: a.period_end }, counts,
       number: activeNumber(a) || s.sms_number, number_cents: NUMBER_CENTS,
@@ -238,7 +242,7 @@ export async function portalRoutes(env, request, a, path, url, b) {
 
   if (get && path === '/billing') return {
     cards: await bill.listCards(env, a),
-    plans: await all(env, 'SELECT id, type, name, price_cents, credits, blurb FROM plans WHERE active = 1 ORDER BY type, sort, price_cents'),
+    plans: await all(env, 'SELECT id, type, name, price_cents, credits, blurb FROM plans WHERE active = 1 ORDER BY sort, price_cents'),
     payments: await all(env, 'SELECT description, amount_cents, status, created FROM payments WHERE account_id = ? ORDER BY created DESC LIMIT 50', a.id),
     ledger: await all(env, 'SELECT delta, reason, at FROM ledger WHERE account_id = ? ORDER BY id DESC LIMIT 50', a.id),
   };

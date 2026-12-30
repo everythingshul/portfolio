@@ -365,10 +365,15 @@ const hs = (await api('/admin/house', {}, A)).token;
 let mine = await api('/me', null, hs);
 assert.equal(mine.account.purchased, 1000000); assert.equal(mine.account.verified, true);
 world.texts.length = 0; const charged = world.charges.length;
-await api('/broadcasts/create', one1, hs); await t.drain();
+await api('/broadcasts/create', { ...one1, brand: 'header' }, hs); await t.drain();
 assert.equal(world.texts.length, 1); assert.equal(world.charges.length, charged);
 assert.ok((await api('/me', null, hs)).account.purchased < 1000000);
 await api('/admin/house', {}, 'wrong', 401);
+assert.match((await api('/broadcasts/create', one1, hs, 400)).error, /branding/);
+for (const [brand, header, image, want] of [['both', '', '', 'Everything Shul: Hi\nSent with everythingshul.com/sms'], ['header', '', '', 'Everything Shul: Hi'], ['custom', 'Notice:', '', 'Notice: Hi'], ['none', '', '', 'Hi'], ['none', '', 'https://x.test/a.png', ' '], ['header', '', 'https://x.test/a.png', 'Everything Shul']]) {
+  world.texts.length = 0; await api('/broadcasts/create', { ...one1, body: image ? '' : 'Hi', image_url: image, brand, header }, hs); await t.drain();
+  assert.equal(world.texts[0].message, want, brand);
+}
 await api('/forms/save', { name: 'Typed', keyword: 'typed', questions: [{ q: 'Email?', type: 'email' }, { q: 'Extra?', type: 'short' }] }, token);
 got = await toOwn('8455550400', 'typed'); assert.match(got[0].message, /Email\?/);
 got = await toOwn('8455550400', 'nope'); assert.match(got[0].message, /not an email/);

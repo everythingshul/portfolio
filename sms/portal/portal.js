@@ -63,6 +63,24 @@
   }
   const tidy = (v) => v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
 
+  // The owner's account picks the branding of every message; each choice shows the text people will get.
+  const BRANDS = [['both', 'Header and footer'], ['header', 'Header only'], ['custom', 'Custom header'], ['none', 'No header, no footer']];
+  const LINK = 'Sent with everythingshul.com/sms';
+  function branded(body, brand, header) {
+    const head = brand === 'none' ? '' : brand === 'custom' ? header.replace(/\s*:\s*$/, '').trim() : me.account.org;
+    const text = head ? (body ? `${head}: ${body}` : head) : body;
+    return brand === 'both' ? `${text}\n${LINK}` : text;
+  }
+  const brandFields = (pick, header) => `<div class="brands" role="radiogroup" aria-label="Branding">${BRANDS.map(([v, l]) => `<label class="brand"><input type="radio" name="brand" value="${v}"${pick === v ? ' checked' : ''} /><b>${l}</b><span class="bubble" dir="auto" data-sample="${v}"></span></label>`).join('')}</div>
+    <label data-header${pick === 'custom' ? '' : ' hidden'}>Your header<input name="header" maxlength="40" dir="auto" value="${esc(header)}" placeholder="Shul notice" /></label>`;
+  function brandSamples(root, body, header, image) {
+    root.querySelectorAll('[data-sample]').forEach((el) => {
+      const v = el.dataset.sample;
+      el.textContent = branded(body, v, header || (v === 'custom' ? 'Your header' : '')) || (image ? '' : 'Your message');
+      if (image) { const img = new Image(); img.src = image; img.alt = 'Your picture'; el.prepend(img); }
+    });
+  }
+
   // A dialog in the site's style, instead of the browser's plain pop-ups. Resolves to the form's values, or null.
   function dialog({ title, body = '', ok = 'OK', danger = false, submit }) {
     return new Promise((done) => {
@@ -364,22 +382,30 @@
 
   async function sendDialog(f, groups) {
     let picked;
-    const sent = await dialog({ title: `Send “${esc(f.name)}”`, ok: 'Next',
+    const answer = dialog({ title: `Send “${esc(f.name)}”`, ok: 'Next',
       body: `${groups.length ? `<div class="picks">${groups.map((g) => `<label class="pickrow"><input type="checkbox" name="g_${g.id}" /><span dir="auto">${esc(g.name)}</span><small>${plural(g.members, 'person', 'people')}</small></label>`).join('')}</div>` : ''}
         <label for="f-nums">Single numbers (optional, one per line)</label><textarea id="f-nums" name="numbers" rows="3"></textarea>
         <label class="check"><input type="checkbox" name="consent" /><span>The numbers I typed agreed to get text messages from me.</span></label>
-        <p class="fine">${f.kind === 'test' ? `Each person gets a text ${f.opens > Date.now() ? `on ${date(f.opens)}, when the test opens,` : 'now'} asking them to reply START TEST. Nothing starts until they do. People who already have this test are skipped.` : 'Each person gets the first question now.'} Every text uses credits.</p>`,
+        <p class="fine">${f.kind === 'test' ? `Each person gets a text ${f.opens > Date.now() ? `on ${date(f.opens)}, when the test opens,` : 'now'} asking them to reply START TEST. Nothing starts until they do. People who already have this test are skipped.` : 'Each person gets the first question now.'} Every text uses credits.</p>${me.account.house ? `<h3>Branding (required)</h3>${brandFields('', '')}` : ''}`,
       submit: async (v) => {
+        if (me.account.house && !v.brand) throw new Error('Choose the branding for this message.');
+        if (v.brand === 'custom' && !v.header?.trim()) throw new Error('Type your header.');
         const to = { groups: groups.filter((g) => v[`g_${g.id}`]).map((g) => g.id), numbers: v.numbers.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean) };
         const bad = to.numbers.filter((x) => !phone10(x));
         if (bad.length) throw new Error(`Not a US or Canada number: ${bad[0]}`);
-        const c = await call('/compose', { ...to, body: f.first });
+        const c = await call('/compose', { ...to, body: f.first, brand: v.brand, header: v.header });
         if (!c.recipients) throw new Error('Choose a group with people in it, or add a number.');
         if (to.numbers.length && !v.consent) throw new Error('Please tick that the numbers you typed agreed to get your texts.');
-        picked = { ...to, consent: !!v.consent, people: c.recipients, total: c.total };
+        picked = { ...to, brand: v.brand, header: v.header, consent: !!v.consent, people: c.recipients, total: c.total };
       } });
+    if (me.account.house) {
+      const box = [...document.querySelectorAll('dialog')].at(-1);
+      const paintBrands = () => { const header = box.querySelector('input[name=header]').value; brandSamples(box, f.first, header, ''); box.querySelector('[data-header]').hidden = !box.querySelector('input[name=brand][value=custom]').checked; };
+      box.addEventListener('input', paintBrands); box.addEventListener('change', paintBrands); paintBrands();
+    }
+    const sent = await answer;
     if (!sent || !await confirmBox(`Send this ${f.kind}?`, `<b>${plural(picked.people, 'person', 'people')}</b> get ${f.kind === 'test' ? 'the invitation' : 'the first question'}, using up to <b>${plural(picked.total, 'credit')}</b>. Each answer and question uses more.`, f.kind === 'test' && f.opens > Date.now() ? 'Schedule' : 'Send now')) return;
-    await call('/forms/send', { groups: picked.groups, numbers: picked.numbers, consent: picked.consent, form_id: f.id });
+    await call('/forms/send', { groups: picked.groups, numbers: picked.numbers, consent: picked.consent, brand: picked.brand, header: picked.header, form_id: f.id });
     toast(f.kind === 'test' && f.opens > Date.now() ? 'Scheduled. See History.' : 'On its way. Check History if anything does not arrive.'); await loadMe(); header();
   }
 
@@ -419,6 +445,7 @@
             <p class="fine" id="m-rule"></p>
             <div class="row"><label class="btn-line sm filebtn">${icon('image')}<span id="picname">${draft.image ? esc(draft.imageName) : 'Add a picture'}</span><input id="pic" type="file" accept="image/jpeg,image/png,image/gif" /></label><button type="button" class="btn-ghost sm" id="nopic"${draft.image ? '' : ' hidden'}>Remove picture</button></div>
           </section>
+          ${me.account.house ? `<section class="panel"><h2>Branding (required)</h2><p class="fine">This is exactly what people get with each choice.</p>${brandFields(draft.brand, draft.header || '')}</section>` : ''}
           <section class="panel"><h2><i>3</i>When</h2>
             <div class="seg"><button type="button" data-when="now">Send now</button><button type="button" data-when="once">Once</button><button type="button" data-when="dates">Several dates</button><button type="button" data-when="repeat">Repeat</button></div>
             <div id="whenbox"></div>
@@ -432,19 +459,22 @@
         </aside></form>`);
 
       let people = 0, counting = false, stopped = 0, timer, ticket = 0, uploading = false;
-      const each = () => measure(`${me.account.org}: ${tidy(draft.body)}`).parts + (draft.image ? me.pricing.mms : 0);
-      const data = () => ({ groups: [...draft.groups], numbers: [...draft.numbers.keys()], body: draft.body, image_url: draft.image });
+      const house = me.account.house;
+      const shown = () => { const body = tidy(draft.body); return house ? branded(body, draft.brand || 'header', draft.header || '') : body ? `${me.account.org}: ${body}` : me.account.org; };
+      const each = () => measure(shown()).parts + (draft.image ? me.pricing.mms : 0);
+      const data = () => ({ groups: [...draft.groups], numbers: [...draft.numbers.keys()], body: draft.body, image_url: draft.image, brand: draft.brand, header: draft.header });
       // Everything that depends on the text is worked out right here, on every keystroke.
       function paint() {
         if (n !== seq) return;
-        const text = `${me.account.org}: ${tidy(draft.body)}`, m = measure(text), e = each(), total = people * e, have = credits();
+        const text = shown(), m = measure(text), e = each(), total = people * e, have = credits();
         const room = m.parts * m.per - m.length;
         $('#m-left').innerHTML = `<b>${num(m.length)}</b> characters${m.unicode ? ' (Hebrew or emoji)' : ''}`;
         $('#m-right').innerHTML = `<b>${plural(e, 'credit')}</b> per person${people && !counting ? ` · <b>${num(total)}</b> total` : ''} · ${num(room)} left`;
         $('#m-bar').style.width = `${Math.min(100, ((m.length - (m.parts - 1) * m.per) / m.per) * 100)}%`;
-        $('#m-rule').textContent = `${m.per} characters per credit${m.unicode ? ' because of the Hebrew or emoji' : ''}. “${me.account.org}: ” is added at the start and counts.${draft.image ? ` The picture adds ${plural(me.pricing.mms, 'credit')}.` : ''}`;
-        $('#preview').textContent = text;
-        if (draft.image) { const img = new Image(); img.src = draft.image; img.alt = 'Your picture'; $('#preview').prepend(img); }
+        $('#m-rule').textContent = `${m.per} characters per credit${m.unicode ? ' because of the Hebrew or emoji' : ''}. ${house ? 'Any header and footer you choose count too.' : `“${me.account.org}: ” is added at the start and counts.`}${draft.image ? ` The picture adds ${plural(me.pricing.mms, 'credit')}.` : ''}`;
+        $('#preview').textContent = house && !draft.brand ? 'Choose the branding under your message.' : text;
+        if (house) { brandSamples(app, tidy(draft.body), draft.header || '', draft.image); $('[data-header]').hidden = draft.brand !== 'custom'; }
+        if (draft.image && (!house || draft.brand)) { const img = new Image(); img.src = draft.image; img.alt = 'Your picture'; $('#preview').prepend(img); }
         $('#c-people').textContent = counting ? '…' : num(people);
         $('#c-each').textContent = num(e);
         $('#c-total').textContent = counting ? '…' : num(total);
@@ -561,6 +591,8 @@
       on('[data-when]', 'click', async (b) => { draft.mode = b.dataset.when; whenFields(); paint(); });
       on('input[name=g]', 'change', async (el) => { if (el.checked) draft.groups.add(el.value); else draft.groups.delete(el.value); recount(); });
       $('#body').addEventListener('input', (e) => { draft.body = e.target.value; paint(); });
+      on('input[name=brand]', 'change', async (el) => { draft.brand = el.value; paint(); });
+      app.querySelector('input[name=header]')?.addEventListener('input', (e) => { draft.header = e.target.value; paint(); });
       $('#consent').addEventListener('change', (e) => { draft.consent = e.target.checked; });
       on('#pic', 'change', async (el) => {
         if (!el.files[0]) return;
@@ -572,7 +604,9 @@
       on('#nopic', 'click', async () => { draft.image = ''; draft.imageName = ''; $('#picname').textContent = 'Add a picture'; $('#nopic').hidden = true; paint(); });
       on('#compose', 'submit', async () => {
         if ($('#num').value.trim()) throw new Error('Press Add for the number you typed, or clear it.');
-        if (!tidy(draft.body)) throw new Error('Write a message.');
+        if (!tidy(draft.body) && !draft.image) throw new Error('Write a message or add a picture.');
+        if (house && !draft.brand) throw new Error('Choose the branding for this message.');
+        if (house && draft.brand === 'custom' && !draft.header?.trim()) throw new Error('Type your header.');
         const when = timing();
         if (draft.numbers.size && !draft.consent) throw new Error('Please tick that the people you typed in agreed to get your texts.');
         const d = data(), c = await call('/compose', d);
@@ -583,7 +617,7 @@
           : list ? `${each} each time<br>${list.slice(0, 8).map(date).join('<br>')}${list.length > 8 ? `<br>and ${list.length - 8} more` : ''}${list.length > 1 ? `<br><b>${plural(c.total * list.length, 'credit')}</b> for all ${list.length}` : ''}`
           : `${each}${when.send_at ? `<br>${date(when.send_at)}` : ''}`;
         const later = draft.mode !== 'now';
-        const ok = await confirmBox(later ? 'Schedule this message?' : 'Send this message?', detail, later ? 'Schedule' : 'Send now');
+        const ok = await confirmBox(later ? 'Schedule this message?' : 'Send this message?', `${detail}<br><span class="bubble sample" dir="auto">${esc(shown())}${draft.image ? ' (with your picture)' : ''}</span>`, later ? 'Schedule' : 'Send now');
         if (!ok) return;
         const made = await call('/broadcasts/create', { ...d, consent: draft.consent, ...when });
         draft = blank(); toast(!later ? 'On its way.' : when.repeat ? `Scheduled. First one: ${date(made.send_at)}.` : made.count > 1 ? `${made.count} messages scheduled.` : 'Scheduled.'); location.hash = 'history';

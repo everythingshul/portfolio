@@ -322,3 +322,11 @@ dialog.builder { width: min(560px, calc(100vw - 20px)); }
 .aibox textarea, .aibox .actions { grid-column: 1 / -1; width: 100%; margin: 0; }
 @keyframes spark { 50% { transform: scale(1.14) rotate(8deg); } }
 @media (prefers-reduced-motion: reduce) { .aibox .spark svg { animation: none; } }
+
+.brands { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin-bottom: 12px; }
+.brand { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-content: start; align-items: center; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.brand:has(input:checked) { border-color: #25a9ea; box-shadow: 0 0 0 1px #25a9ea; background: rgba(37, 169, 234, .1); }
+.brand input { width: auto; margin: 0; }
+.brand .bubble { grid-column: 1 / -1; }
+.brand .bubble, .bubble.sample { display: block; white-space: pre-wrap; overflow-wrap: anywhere; background: rgba(120, 150, 220, .16); border-radius: 12px; padding: 9px 12px; font-weight: 400; min-height: 40px; max-width: 100%; animation: none; opacity: 1; }
+.brand .bubble img { display: block; max-width: 100%; max-height: 120px; margin-bottom: 6px; border-radius: 6px; }

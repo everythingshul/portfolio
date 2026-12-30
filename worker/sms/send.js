@@ -1,5 +1,5 @@
 // The send queue (run by the Durable Object in index.js) and the incoming-text webhook.
-import { id, all, first, run, stmt, settings, phone10, fullText, creditsFor, clean, oneLine, fail, email, safeEqual, hex, activeNumber, signed, noLink } from './lib.js';
+import { id, all, first, run, stmt, settings, phone10, branded, creditsFor, clean, oneLine, fail, email, safeEqual, hex, activeNumber, signed, noLink } from './lib.js';
 import { handleForm, openRun, nudge, nextNudge } from './forms.js';
 import { reserve, takeSeats, refund } from './billing.js';
 import { handleSender, sentText } from './bytext.js';
@@ -24,8 +24,8 @@ async function start(env, b) {
   // Line up the next one first, so a problem with this one (say, no credits) doesn't end the series.
   if (b.repeat_rule && a.status === 'active') {
     const next = nextTime(JSON.parse(b.repeat_rule), Math.max(b.send_at_due, Date.now()));
-    if (next) await run(env, `INSERT INTO broadcasts (id, account_id, body, image_url, targets, send_at, status, recipients, credits_each, created, repeat_rule) VALUES (?,?,?,?,?,?,'scheduled',?,?,?,?)`,
-      id(), b.account_id, b.body, b.image_url, b.targets, next, b.recipients, b.credits_each, Date.now(), b.repeat_rule);
+    if (next) await run(env, `INSERT INTO broadcasts (id, account_id, body, image_url, targets, send_at, status, recipients, credits_each, created, repeat_rule, brand, header) VALUES (?,?,?,?,?,?,'scheduled',?,?,?,?,?,?)`,
+      id(), b.account_id, b.body, b.image_url, b.targets, next, b.recipients, b.credits_each, Date.now(), b.repeat_rule, b.brand, b.header);
   }
   try {
     if (a.status !== 'active') throw fail('This account is suspended.');
@@ -42,7 +42,7 @@ async function start(env, b) {
     if (!n) throw fail('Nobody to send to.');
     const sender = activeNumber(a) || null;
     if (b.form_id && !sender) throw fail('Forms need your own number. You were not charged.');
-    const text = fullText(a.org, b.body), each = creditsFor(s, text, b.image_url);
+    const text = branded(a, b), each = creditsFor(s, text, b.image_url);
     if (form?.kind === 'test' && !await takeSeats(env, a, form, n, true)) throw fail(`Your testing plan does not cover ${n} ${n === 1 ? 'student' : 'students'}. You were not charged.`, 402);
     const from = await reserve(env, a.id, n * each + b.fee, `Sent to ${n} ${n === 1 ? 'person' : 'people'}, ${each} each${b.fee ? `, plus ${b.fee} for texting it in` : ''}: “${b.body.length > 40 ? b.body.slice(0, 40) + '…' : b.body}”`);
     if (form?.kind === 'test') await takeSeats(env, a, form, n);
@@ -57,7 +57,7 @@ async function start(env, b) {
       ] : []),
       stmt(env, `INSERT INTO messages (broadcast_id, account_id, phone, body, image_url, sender) SELECT ?3, ?1, t.phone,
         CASE WHEN EXISTS (SELECT 1 FROM messages m WHERE m.account_id = ?1 AND m.phone = t.phone AND m.status != 'failed') THEN ?4 ELSE ?8 END, ?5, ?7 FROM (${audienceSql}) t LIMIT ?6`,
-        a.id, b.targets, b.id, text, b.image_url, n, sender, (await noLink(env, a.id)) ? text : signed(s, text, b.image_url)),
+        a.id, b.targets, b.id, text, b.image_url, n, sender, b.brand || (await noLink(env, a.id)) ? text : signed(s, text, b.image_url)),
     ]);
   } catch (e) {
     await run(env, `UPDATE broadcasts SET status = 'failed', error = ? WHERE id = ?`, e.message, b.id);
@@ -73,7 +73,7 @@ export async function deliver(env, m, number) {
     const res = await fetch(`${env.SMS_API_BASE}/v1/messages/send`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.SMS_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ to: m.phone, message: m.body, ...(m.image_url ? { imageUrl: m.image_url } : {}), dedicatedNumber: '1' + (m.sender || number) }),
+      body: JSON.stringify({ to: m.phone, message: m.body || ' ', ...(m.image_url ? { imageUrl: m.image_url } : {}), dedicatedNumber: '1' + (m.sender || number) }),
     });
     const d = await res.json().catch(() => ({}));
     if (res.status === 429) return { ok: false, retry: true, error: 'Rate limited' };
