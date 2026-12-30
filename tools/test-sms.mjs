@@ -370,9 +370,8 @@ assert.equal(world.texts.length, 1); assert.equal(world.charges.length, charged)
 assert.ok((await api('/me', null, hs)).account.purchased < 1000000);
 await api('/admin/house', {}, 'wrong', 401);
 assert.match((await api('/broadcasts/create', one1, hs, 400)).error, /branding/);
-assert.match((await api('/broadcasts/create', { ...one1, body: '', image_url: 'https://x.test/a.png' }, token, 400)).error, /Write a message/);
-for (const [brand, header, image, want] of [['both', '', '', 'Everything Shul: Hi\nSent with everythingshul.com/sms'], ['header', '', '', 'Everything Shul: Hi'], ['custom', 'Notice:', '', 'Notice: Hi'], ['none', '', '', 'Hi'], ['none', '', 'https://x.test/a.png', ' '], ['header', '', 'https://x.test/a.png', 'Everything Shul']]) {
-  world.texts.length = 0; await api('/broadcasts/create', { ...one1, body: image ? '' : 'Hi', image_url: image, brand, header }, hs); await t.drain();
+for (const [brand, image, want] of [['both', '', 'Everything Shul: Hi\n\n-\nSent with everythingshul.com/sms'], ['header', '', 'Everything Shul: Hi'], ['none', '', 'Hi'], ['none', 'https://x.test/a.png', ' '], ['header', 'https://x.test/a.png', 'Everything Shul']]) {
+  world.texts.length = 0; await api('/broadcasts/create', { ...one1, body: image ? '' : 'Hi', image_url: image, brand }, hs); await t.drain();
   assert.equal(world.texts[0].message, want, brand);
 }
 await api('/forms/save', { name: 'Typed', keyword: 'typed', questions: [{ q: 'Email?', type: 'email' }, { q: 'Extra?', type: 'short' }] }, token);

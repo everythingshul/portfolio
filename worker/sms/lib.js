@@ -55,13 +55,12 @@ export function measure(s, text) {
   return { unicode, length, per, parts: Math.max(1, Math.ceil(length / per)) };
 }
 // Every text starts with the organization's name: one number is shared, so people must see who it is from.
-export const fullText = (org, body) => `${org}: ${body}`;
-// What a broadcast actually says. The owner's account chooses the branding per message (brand: both, header, custom, none);
+export const fullText = (org, body) => (body ? `${org}: ${body}` : org);
+// What a broadcast actually says. The owner's account chooses the branding per message (brand: both, header, none);
 // everyone else always gets their organization's name.
 export const branded = (a, b) => {
   if (!b.brand) return fullText(a.org, b.body);
-  const head = b.brand === 'none' ? '' : b.brand === 'custom' ? b.header : a.org;
-  const text = head && b.body ? fullText(head, b.body) : head || b.body;
+  const text = b.brand === 'none' ? b.body : fullText(a.org, b.body);
   return b.brand === 'both' ? text + SIGNATURE : text;
 };
 // A picture costs the text itself plus a fixed extra.
@@ -71,7 +70,7 @@ export const creditsFor = (s, text, image) => measure(s, text).parts + (image ? 
 export const noLink = async (env, aid) => !!aid && !!(await first(env, `SELECT 1 x FROM accounts a WHERE a.id = ? AND a.sub_status IS NULL
   AND EXISTS (SELECT 1 FROM payments p WHERE p.account_id = a.id AND p.kind = 'onetime' AND p.status = 'paid')`, aid));
 // Our link, added under a message only when it does not add a credit, however long the message is.
-export const SIGNATURE = '\nSent with everythingshul.com/sms';
+export const SIGNATURE = '\n\n-\nSent with everythingshul.com/sms';
 export const signed = (s, text, image) => (!/everythingshul\.com/i.test(text) && creditsFor(s, text + SIGNATURE, image) === creditsFor(s, text, image) ? text + SIGNATURE : text);
 
 export async function limit(env, key, max, windowMs) {

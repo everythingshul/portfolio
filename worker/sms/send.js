@@ -24,8 +24,8 @@ async function start(env, b) {
   // Line up the next one first, so a problem with this one (say, no credits) doesn't end the series.
   if (b.repeat_rule && a.status === 'active') {
     const next = nextTime(JSON.parse(b.repeat_rule), Math.max(b.send_at_due, Date.now()));
-    if (next) await run(env, `INSERT INTO broadcasts (id, account_id, body, image_url, targets, send_at, status, recipients, credits_each, created, repeat_rule, brand, header) VALUES (?,?,?,?,?,?,'scheduled',?,?,?,?,?,?)`,
-      id(), b.account_id, b.body, b.image_url, b.targets, next, b.recipients, b.credits_each, Date.now(), b.repeat_rule, b.brand, b.header);
+    if (next) await run(env, `INSERT INTO broadcasts (id, account_id, body, image_url, targets, send_at, status, recipients, credits_each, created, repeat_rule, brand) VALUES (?,?,?,?,?,?,'scheduled',?,?,?,?,?)`,
+      id(), b.account_id, b.body, b.image_url, b.targets, next, b.recipients, b.credits_each, Date.now(), b.repeat_rule, b.brand);
   }
   try {
     if (a.status !== 'active') throw fail('This account is suspended.');

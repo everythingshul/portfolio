@@ -116,7 +116,7 @@ async function addContacts(env, a, b) {
   return { added: rows.size, skipped };
 }
 
-const BRANDS = ['both', 'header', 'custom', 'none'];
+const BRANDS = ['both', 'header', 'none'];
 async function composeInfo(env, a, b) {
   const s = await settings(env);
   const body = clean(b.body, 1200);
@@ -124,9 +124,9 @@ async function composeInfo(env, a, b) {
   const targets = JSON.stringify({ g: ids(b.groups), n: numbers });
   const n = (await first(env, `SELECT COUNT(*) c FROM (${audienceSql})`, a.id, targets)).c;
   const stopped = numbers.length ? (await first(env, 'SELECT COUNT(*) c FROM optouts WHERE phone IN (SELECT value FROM json_each(?))', JSON.stringify(numbers))).c : 0;
-  const brand = a.house ? (BRANDS.includes(b.brand) ? b.brand : '') : null, header = brand === 'custom' ? oneLine(b.header, 40).replace(/\s*:$/, '') : null;
-  const text = branded(a, { body, brand, header }), each = creditsFor(s, text, b.image_url), m = measure(s, text);
-  return { s, brand, header, body, targets, numbers, recipients: n, stopped, each, total: n * each, parts: m.parts, length: m.length };
+  const brand = a.house ? (BRANDS.includes(b.brand) ? b.brand : '') : null;
+  const text = branded(a, { body, brand }), each = creditsFor(s, text, b.image_url), m = measure(s, text);
+  return { s, brand, body, targets, numbers, recipients: n, stopped, each, total: n * each, parts: m.parts, length: m.length };
 }
 
 async function createBroadcast(env, a, b) {
@@ -136,9 +136,8 @@ async function createBroadcast(env, a, b) {
   if (!c.recipients) throw fail('Choose a group with people in it, or add a number.');
   if (c.numbers.length && !b.consent) throw fail('Please confirm the people you typed in agreed to get your texts.');
   const image = b.image_url && /^https:\/\/[^\s"'<>]+$/.test(b.image_url) ? b.image_url : null;
-  if (!c.body && !(a.house && image)) throw fail('Write a message.');   // only the owner's account sends a picture alone
+  if (!c.body && !image) throw fail('Write a message or add a picture.');
   if (a.house && !c.brand) throw fail('Choose the branding for this message.');
-  if (c.brand === 'custom' && !c.header) throw fail('Type your header.');
   // When: now, one time, several chosen dates, or a repeating rule.
   const rule = b.repeat ? cleanRule({ ...b.repeat, tz: a.tz || ZONE }) : null;
   let times = [];
@@ -158,8 +157,8 @@ async function createBroadcast(env, a, b) {
   const have = credits(a);
   if (c.total > have && !bill.autoOn(a, c.s)) throw fail(`Not enough credits: this needs ${c.total}, you have ${have}.`, 402);
   const made = times.map((t) => ({ id: id(), t }));
-  await env.DB.batch(made.map((m) => stmt(env, `INSERT INTO broadcasts (id, account_id, body, image_url, targets, send_at, status, recipients, credits_each, created, repeat_rule, brand, header) VALUES (?,?,?,?,?,?,'scheduled',?,?,?,?,?,?)`,
-    m.id, a.id, c.body, image, c.targets, m.t, c.recipients, c.each, Date.now(), rule && JSON.stringify(rule), c.brand, c.header)));
+  await env.DB.batch(made.map((m) => stmt(env, `INSERT INTO broadcasts (id, account_id, body, image_url, targets, send_at, status, recipients, credits_each, created, repeat_rule, brand) VALUES (?,?,?,?,?,?,'scheduled',?,?,?,?,?)`,
+    m.id, a.id, c.body, image, c.targets, m.t, c.recipients, c.each, Date.now(), rule && JSON.stringify(rule), c.brand)));
   return { id: made[0].id, send_at: made[0].t, count: made.length };
 }
 
@@ -167,7 +166,7 @@ async function createBroadcast(env, a, b) {
 async function sendForm(env, a, b) {
   const f = await forms.formForSend(env, a, b.form_id), test = f.kind === 'test';
   // A test goes out as an invitation (at its opening time, if that is still ahead); a form starts with its first question.
-  const { id: bid } = await createBroadcast(env, a, { groups: b.groups, numbers: b.numbers, consent: b.consent, brand: b.brand, header: b.header,
+  const { id: bid } = await createBroadcast(env, a, { groups: b.groups, numbers: b.numbers, consent: b.consent, brand: b.brand,
     body: test ? forms.invite(a, f) : forms.question(f, 0), ...(test && f.opens > Date.now() ? { send_at: f.opens } : {}) });
   await run(env, 'UPDATE broadcasts SET form_id = ? WHERE id = ?', f.id, bid);
   return { id: bid };
