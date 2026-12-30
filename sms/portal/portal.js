@@ -460,7 +460,7 @@
 
       let people = 0, counting = false, stopped = 0, timer, ticket = 0, uploading = false;
       const house = me.account.house;
-      const shown = () => { const body = tidy(draft.body); return house ? branded(body, draft.brand || 'header', draft.header || '') : body ? `${me.account.org}: ${body}` : me.account.org; };
+      const shown = () => { const body = tidy(draft.body); return house ? branded(body, draft.brand || 'header', draft.header || '') : `${me.account.org}: ${body}`; };
       const each = () => measure(shown()).parts + (draft.image ? me.pricing.mms : 0);
       const data = () => ({ groups: [...draft.groups], numbers: [...draft.numbers.keys()], body: draft.body, image_url: draft.image, brand: draft.brand, header: draft.header });
       // Everything that depends on the text is worked out right here, on every keystroke.
@@ -604,7 +604,7 @@
       on('#nopic', 'click', async () => { draft.image = ''; draft.imageName = ''; $('#picname').textContent = 'Add a picture'; $('#nopic').hidden = true; paint(); });
       on('#compose', 'submit', async () => {
         if ($('#num').value.trim()) throw new Error('Press Add for the number you typed, or clear it.');
-        if (!tidy(draft.body) && !draft.image) throw new Error('Write a message or add a picture.');
+        if (!tidy(draft.body) && !(house && draft.image)) throw new Error('Write a message.');
         if (house && !draft.brand) throw new Error('Choose the branding for this message.');
         if (house && draft.brand === 'custom' && !draft.header?.trim()) throw new Error('Type your header.');
         const when = timing();

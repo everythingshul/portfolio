@@ -55,13 +55,13 @@ export function measure(s, text) {
   return { unicode, length, per, parts: Math.max(1, Math.ceil(length / per)) };
 }
 // Every text starts with the organization's name: one number is shared, so people must see who it is from.
-export const fullText = (org, body) => (body ? `${org}: ${body}` : org);
+export const fullText = (org, body) => `${org}: ${body}`;
 // What a broadcast actually says. The owner's account chooses the branding per message (brand: both, header, custom, none);
 // everyone else always gets their organization's name.
 export const branded = (a, b) => {
   if (!b.brand) return fullText(a.org, b.body);
   const head = b.brand === 'none' ? '' : b.brand === 'custom' ? b.header : a.org;
-  const text = head ? fullText(head, b.body) : b.body;
+  const text = head && b.body ? fullText(head, b.body) : head || b.body;
   return b.brand === 'both' ? text + SIGNATURE : text;
 };
 // A picture costs the text itself plus a fixed extra.

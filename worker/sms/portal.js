@@ -136,7 +136,7 @@ async function createBroadcast(env, a, b) {
   if (!c.recipients) throw fail('Choose a group with people in it, or add a number.');
   if (c.numbers.length && !b.consent) throw fail('Please confirm the people you typed in agreed to get your texts.');
   const image = b.image_url && /^https:\/\/[^\s"'<>]+$/.test(b.image_url) ? b.image_url : null;
-  if (!c.body && !image) throw fail('Write a message or add a picture.');
+  if (!c.body && !(a.house && image)) throw fail('Write a message.');   // only the owner's account sends a picture alone
   if (a.house && !c.brand) throw fail('Choose the branding for this message.');
   if (c.brand === 'custom' && !c.header) throw fail('Type your header.');
   // When: now, one time, several chosen dates, or a repeating rule.
