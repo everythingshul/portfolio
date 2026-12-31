@@ -111,7 +111,7 @@ window.ESImport = (() => {
   const SOURCES = [
     ['iphone', 'iPhone', ['Open <b>Contacts</b> and tap <b>Lists</b> (top left).', 'Press and hold <b>All Contacts</b> (or <b>All iCloud</b>), then tap <b>Export</b> and <b>Done</b>.', 'Choose <b>Save to Files</b>, then pick that file below. On a computer, email or AirDrop it to yourself first.']],
     ['android', 'Android', ['Open <b>Contacts</b> and tap the menu (☰ or ⋮), or <b>Fix &amp; manage</b>.', 'Tap <b>Export</b> (on Samsung: <b>Manage contacts</b>, <b>Import or export</b>, <b>Export</b>).', 'Save the <b>.vcf</b> file, then pick it below.']],
-    ['google', 'Google Contacts', ['Press the button below and sign in to Google.', 'Press <b>Export</b> (in the menu on the left).', 'Choose <b>vCard</b> and press <b>Export</b>. Then pick the downloaded file below.']],
+    ['google', 'Google Contacts', ['Press the button below and sign in to Google.', 'Press the <b>Export</b> icon at the top of your contact list, on the right.', 'Choose <b>vCard</b> and press <b>Export</b>. Then pick the downloaded file below.']],
     ['flip', 'Flip phone', ['Open <b>Contacts</b> (or Phonebook), then <b>Options</b> or <b>Menu</b>.', 'Choose <b>Export</b> or <b>Backup</b>, to the memory card or phone storage. It saves a <b>.vcf</b> file.', 'Connect the phone to a computer with its cable (or put the memory card in), and pick that file below. Menus differ a little between phones.']],
     ['excel', 'Excel list', ['Use any Excel file with names and phone numbers, then pick it below.']],
   ];
