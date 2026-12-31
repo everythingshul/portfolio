@@ -216,6 +216,16 @@ export async function portalRoutes(env, request, a, path, url, b) {
       (SELECT group_concat(g.name, ', ') FROM members m JOIN groups g ON g.id = m.group_id WHERE m.contact_id = c.id) groups ${where} ORDER BY c.last, c.first, c.phone LIMIT 50 OFFSET ?4`, a.id, q, group, page * 50);
     return { contacts: rows, total, page };
   }
+  if (get && path === '/export') {
+    const kind = url.searchParams.get('kind'), group = url.searchParams.get('group') || '';
+    if (kind === 'contacts') return { rows: await all(env, `SELECT c.first, c.last, c.phone, EXISTS (SELECT 1 FROM optouts o WHERE o.phone = c.phone) stopped,
+      (SELECT group_concat(g.name, ', ') FROM members m JOIN groups g ON g.id = m.group_id WHERE m.contact_id = c.id) groups FROM contacts c
+      WHERE c.account_id = ?1 AND (?2 = '' OR EXISTS (SELECT 1 FROM members m WHERE m.contact_id = c.id AND m.group_id = ?2)) ORDER BY c.last, c.first, c.phone`, a.id, group) };
+    if (kind === 'groups') return { rows: await all(env, `SELECT g.name grp, g.keyword, c.first, c.last, c.phone, EXISTS (SELECT 1 FROM optouts o WHERE o.phone = c.phone) stopped
+      FROM groups g LEFT JOIN members m ON m.group_id = g.id LEFT JOIN contacts c ON c.id = m.contact_id WHERE g.account_id = ?1 AND (?2 = '' OR g.id = ?2) ORDER BY g.name, c.last, c.first, c.phone`, a.id, group) };
+    if (kind === 'messages') return { rows: await all(env, `SELECT send_at, status, body, image_url, targets, recipients, sent, failed, credits_each, fee FROM broadcasts WHERE account_id = ? ORDER BY send_at DESC LIMIT 5000`, a.id) };
+    throw fail('Not found', 404);
+  }
   if (path === '/contacts/add') return addContacts(env, a, b);
   if (path === '/contacts/group') {
     await ownGroup(env, a, b.group_id);

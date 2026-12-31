@@ -382,6 +382,8 @@ for (const [brand, image, want] of [['both', '', 'Everything Shul: Hi\n\n-\nSent
   world.texts.length = 0; await api('/broadcasts/create', { ...one1, body: image ? '' : 'Hi', image_url: image, brand }, hs); await t.drain();
   assert.equal(world.texts[0].message, want, brand);
 }
+for (const kind of ['contacts', 'groups', 'messages']) assert.ok((await api('/export?kind=' + kind, null, token)).rows.length, kind);
+assert.equal((await api('/export?kind=contacts', null, hs)).rows.length, 0, 'only your own');
 await api('/forms/save', { name: 'Typed', keyword: 'typed', questions: [{ q: 'Email?', type: 'email' }, { q: 'Extra?', type: 'short' }] }, token);
 got = await toOwn('8455550400', 'typed'); assert.match(got[0].message, /Email\?/);
 got = await toOwn('8455550400', 'nope'); assert.match(got[0].message, /not an email/);

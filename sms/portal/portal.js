@@ -368,6 +368,24 @@
     if (location.hash.slice(1) === to) route(); else location.hash = to;
   }
 
+  // Excel downloads of the account's own groups, contacts and messages.
+  const exportButton = (kind, group = '', label = 'Export to Excel') => `<button type="button" class="btn-line sm" data-export="${kind}" data-group="${group}">${label}</button>`;
+  function wireExports(groups) {
+    on('[data-export]', 'click', async (b) => {
+      const kind = b.dataset.export, group = b.dataset.group;
+      const { rows } = await call(`/export?kind=${kind}&group=${encodeURIComponent(group)}`);
+      if (!rows.length) throw new Error('There is nothing to export yet.');
+      const stopped = (r) => (r.stopped ? 'Unsubscribed' : '');
+      const to = (r) => { let t; try { t = JSON.parse(r.targets); } catch { return ''; } return [...(Array.isArray(t) ? t : t.g || []).map((id) => groups.find((g) => g.id === id)?.name || 'a deleted group'), ...(t.n || []).map(fmt)].join(', '); };
+      const sheet = kind === 'contacts' ? [['First name', 'Last name', 'Phone', 'Groups', 'Status'], ...rows.map((r) => [r.first || '', r.last || '', fmt(r.phone), r.groups || '', stopped(r)])]
+        : kind === 'groups' ? [['Group', 'Shortcode', 'First name', 'Last name', 'Phone', 'Status'], ...rows.map((r) => [r.grp, r.keyword || '', r.first || '', r.last || '', r.phone ? fmt(r.phone) : '', stopped(r)])]
+        : [['When', 'Status', 'Message', 'To', 'People', 'Sent', 'Failed', 'Credits each', 'Credits used', 'Picture'], ...rows.map((r) => [date(r.send_at), r.status, r.body || '', to(r), r.recipients, r.sent, r.failed, r.credits_each,
+          r.status === 'scheduled' || r.status === 'canceled' || (r.status === 'failed' && !r.sent) ? 0 : (r.recipients - (r.failed || 0)) * r.credits_each + (r.fee || 0), r.image_url || ''])];
+      const name = group ? `${groups.find((g) => g.id === group)?.name || 'Group'} - ${kind}` : kind[0].toUpperCase() + kind.slice(1);
+      window.ESXlsx.save(sheet, name);
+    });
+  }
+
   async function markDialog(form, r) {
     const points = !/%$/.test(r.mark || ''), [, got = '', of = form.questions.length] = (r.mark || '').match(/^([\d.]+) out of ([\d.]+)$/) || [];
     let sent = false;
@@ -637,10 +655,10 @@
       const n = seq, [{ groups }, pub] = await Promise.all([call('/groups'), api('/public')]);
       if (n !== seq) return;
       const number = pub.number ? fmt(pub.number) : 'our number';
-      frame('groups', `${title('Groups', 'Sort people into lists. A shortcode lets them join by text.', `<button class="btn" id="new">${icon('plus')}New group</button>`)}
+      frame('groups', `${title('Groups', 'Sort people into lists. A shortcode lets them join by text.', `${groups.length ? exportButton('groups', '', 'Export all') : ''} <button class="btn" id="new">${icon('plus')}New group</button>`)}
         ${groups.length ? `<div class="cards">${groups.map((g) => `<article class="panel card"><h2 dir="auto">${esc(g.name)}</h2><p class="count"><b>${num(g.members)}</b> ${g.members === 1 ? 'person' : 'people'}</p>
           ${g.keyword ? `<p class="join">Text <b>${esc(g.keyword)}</b> to ${number}</p>` : '<p class="join none">No shortcode</p>'}
-          <div class="actions"><button class="btn sm" data-send="${g.id}">Send</button><a class="btn-line sm" href="#contacts?group=${g.id}">People</a><button class="btn-line sm" data-edit="${g.id}">Edit</button><button class="btn-ghost sm danger" data-del="${g.id}">Delete</button></div></article>`).join('')}</div>`
+          <div class="actions"><button class="btn sm" data-send="${g.id}">Send</button><a class="btn-line sm" href="#contacts?group=${g.id}">People</a><button class="btn-line sm" data-edit="${g.id}">Edit</button>${exportButton('groups', g.id, 'Export')}<button class="btn-ghost sm danger" data-del="${g.id}">Delete</button></div></article>`).join('')}</div>`
           : empty('No groups yet', 'Make your first group, then add people or share its shortcode.')}`);
       const edit = async (g) => {
         const saved = await dialog({ title: g ? 'Edit group' : 'New group', ok: g ? 'Save' : 'Create group', submit: (v) => call('/groups/save', { ...v, id: g?.id }),
@@ -649,6 +667,7 @@
             field('welcome', 'Extra welcome message (optional)', 'text', `maxlength="120" dir="auto" value="${esc(g?.welcome || '')}"`) });
         if (saved) { toast('Saved.'); route(); }
       };
+      wireExports(groups);
       on('#new', 'click', () => edit());
       on('[data-edit]', 'click', (b) => edit(groups.find((g) => g.id === b.dataset.edit)));
       on('[data-send]', 'click', async (b) => { draft.to = 'groups'; draft.groups = new Set([b.dataset.send]); location.hash = 'send'; });
@@ -660,13 +679,14 @@
       const [{ groups }, d] = await Promise.all([call('/groups'), call(`/contacts?group=${encodeURIComponent(group)}&q=${encodeURIComponent(q)}&page=${page}`)]);
       if (n !== seq) return;
       const link = (o) => '#contacts?' + new URLSearchParams({ group, q, page, ...o });
-      frame('contacts', `${title('Contacts', plural(d.total, 'contact'), `<button class="btn-line" data-import>Import from a phone</button> <button class="btn" id="new">${icon('plus')}Add contacts</button>`)}
+      frame('contacts', `${title('Contacts', plural(d.total, 'contact'), `${d.total ? exportButton('contacts', group) : ''} <button class="btn-line" data-import>Import from a phone</button> <button class="btn" id="new">${icon('plus')}Add contacts</button>`)}
         <form class="toolbar" id="find"><input name="q" type="search" placeholder="Search name or number" value="${esc(q)}" aria-label="Search" /><select name="group" aria-label="Group">${groupOptions(groups, 'All contacts')}</select><button class="btn-line">Search</button></form>
         <div class="selbar" id="selbar" hidden><b id="selcount"></b><button class="btn sm" id="msg">Send message</button><select id="bulk" aria-label="Group to use">${groupOptions(groups, 'Choose a group')}</select><button class="btn-line sm" id="add">Add to group</button><button class="btn-line sm" id="rem">Remove from group</button><button class="btn-ghost sm danger" id="del">Delete</button></div>
         ${d.contacts.length ? `<div class="panel flush">${table(['<input type="checkbox" id="all" aria-label="Select all" />', 'Name', 'Phone', 'Groups'], d.contacts.map((c, i) => `<tr><td><input type="checkbox" class="pick" value="${c.id}" data-i="${i}" aria-label="Select" /></td><td dir="auto">${esc(fullName(c) || '—')}</td><td class="nowrap">${fmt(c.phone)}${c.stopped ? ' <span class="fine">unsubscribed</span>' : ''}</td><td dir="auto">${esc(c.groups || '—')}</td></tr>`), '')}</div>`
           : empty(q || group ? 'Nothing found' : 'No contacts yet', q || group ? 'Try another search.' : 'Import them from your phone, upload a spreadsheet or paste a list of numbers.')}
         <div class="row">${page > 0 ? `<a class="btn-line sm" href="${link({ page: page - 1 })}">Previous</a>` : ''}${(page + 1) * 50 < d.total ? `<a class="btn-line sm" href="${link({ page: page + 1 })}">Next</a>` : ''}</div>`);
       $('#find select').value = group;
+      wireExports(groups);
       on('[data-import]', 'click', async () => importPhone([...groups]));
       on('#find', 'submit', async (f) => { location.hash = link({ ...vals(f), page: 0 }).slice(1); });
       const rows = () => [...app.querySelectorAll('.pick:checked')];
@@ -717,7 +737,7 @@
         return [...g, ...(nums.length > 3 ? [`${num(nums.length)} single numbers`] : nums.map(fmt))].join(', ');
       };
       const used = (b) => (b.status === 'canceled' || (b.status === 'failed' && !b.sent) ? 0 : (b.recipients - (b.failed || 0)) * b.credits_each + (b.fee || 0));
-      frame('history', `${title('History', 'Every message, who it went to and what it used.')}
+      frame('history', `${title('History', 'Every message, including scheduled ones: who it goes to and what it uses.', broadcasts.length ? exportButton('messages') : '')}
         ${broadcasts.length ? broadcasts.map((b) => `<article class="panel msg"><header><span class="status ${b.status}">${label[b.status] || esc(b.status)}</span><time>${date(b.send_at)}</time></header>
           ${b.form_id ? '<p class="fine">From a form or test</p>' : ''}<p class="text" dir="auto">${esc(b.body)}</p>${b.image_url ? '<p class="fine">With a picture</p>' : ''}${b.reply_to ? `<p class="fine">Sent by text from ${fmt(b.reply_to)}${b.fee && used(b) ? `. Includes ${plural(b.fee, 'credit')} for the texts back and forth.` : ''}</p>` : ''}<p class="fine" dir="auto">To ${esc(to(b))}</p>
           <dl><div><dt>${b.status === 'scheduled' ? 'People' : 'Sent'}</dt><dd>${b.status === 'scheduled' ? num(b.recipients) : `${num(b.sent)} of ${num(b.recipients)}`}</dd></div><div><dt>Credits each</dt><dd>${num(b.credits_each)}</dd></div><div><dt>${b.status === 'scheduled' ? 'Will use' : 'Credits used'}</dt><dd>${num(used(b))}</dd></div></dl>
@@ -726,6 +746,7 @@
           ${b.status === 'scheduled' ? `<div class="actions"><button class="btn-line sm" data-cancel="${b.id}"${b.repeat_rule ? ' data-series' : ''}>${b.repeat_rule ? 'Stop repeating' : 'Cancel this message'}</button></div>`
             : !b.form_id && ['sent', 'failed', 'canceled'].includes(b.status) ? `<div class="actions"><button class="btn-line sm" data-again="${b.id}">Send again</button></div>` : ''}</article>`).join('')
           : empty('Nothing sent yet', 'Your messages will show here.', '<a class="btn" href="#send">Send your first message</a>')}`);
+      wireExports(groups);
       on('[data-again]', 'click', async (el) => { reuse(broadcasts.find((b) => b.id === el.dataset.again), groups); location.hash = 'send'; });
       on('[data-cancel]', 'click', async (el) => {
         const series = 'series' in el.dataset;
