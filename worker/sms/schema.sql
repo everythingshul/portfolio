@@ -46,3 +46,5 @@ CREATE TABLE IF NOT EXISTS form_runs (id TEXT PRIMARY KEY, form_id TEXT NOT NULL
 CREATE INDEX IF NOT EXISTS form_runs_p ON form_runs (account_id, phone, status);
 CREATE INDEX IF NOT EXISTS form_runs_f ON form_runs (form_id, started);
 CREATE INDEX IF NOT EXISTS messages_who ON messages (account_id, phone);
+-- Messages saved as drafts in the portal.
+CREATE TABLE IF NOT EXISTS saved (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, body TEXT NOT NULL, image_url TEXT, targets TEXT NOT NULL, at INTEGER NOT NULL);

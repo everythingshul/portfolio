@@ -384,6 +384,11 @@ for (const [brand, image, want] of [['both', '', 'Everything Shul: Hi\n\n-\nSent
 }
 for (const kind of ['contacts', 'groups', 'messages']) assert.ok((await api('/export?kind=' + kind, null, token)).rows.length, kind);
 assert.equal((await api('/export?kind=contacts', null, hs)).rows.length, 0, 'only your own');
+const savedId = (await api('/saved/save', { body: 'Later', groups: [], numbers: ['8455550111'] }, token)).id;
+assert.equal((await api('/saved', null, token)).saved[0].body, 'Later');
+assert.equal((await api('/saved', null, hs)).saved.length, 0);
+await api('/saved/delete', { id: savedId }, hs); assert.equal((await api('/saved', null, token)).saved.length, 1, 'only your own');
+await api('/saved/delete', { id: savedId }, token);
 await api('/forms/save', { name: 'Typed', keyword: 'typed', questions: [{ q: 'Email?', type: 'email' }, { q: 'Extra?', type: 'short' }] }, token);
 got = await toOwn('8455550400', 'typed'); assert.match(got[0].message, /Email\?/);
 got = await toOwn('8455550400', 'nope'); assert.match(got[0].message, /not an email/);

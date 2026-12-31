@@ -73,7 +73,7 @@ async function knowledge(env) {
         + (d.payg ? `\nPay as you go: ${d.payg.rate} cents a credit, ${money(d.payg.min)} minimum` : '') + `\nFree credits to start: ${d.free}\nOwn number: $4.99 a month\nTexting number: ${d.number}`;
     }
   } catch { /* the pages still say what is offered */ }
-  const extra = 'TEXTING PORTAL HOW-TO\nForms: Forms tab, New form. the box at the top builds a draft from a description in English, Hebrew or Yiddish. Each form can email the owner every time it is filled out. Forms and tests need your own number.\nImporting contacts: Contacts tab (or the Send page), Import from a phone. Pick iPhone, Android, Google Contacts, flip phone or Excel, follow the steps, choose the file (.vcf, Excel or CSV), tick who to import, put them in a group and write the message. Handy for simcha invitations.';
+  const extra = 'TEXTING PORTAL HOW-TO\nForms: Forms tab, New form. the box at the top builds a draft from a description in English, Hebrew or Yiddish. Each form can email the owner every time it is filled out. Forms and tests need your own number.\nMessages tab: + New writes a message; its Sent, Scheduled and Drafts tabs list them. Save as draft keeps one for later. Groups, contacts and messages can be exported to Excel.\nImporting contacts: Contacts tab (or the Send page), Import from a phone. Pick iPhone, Android, Google Contacts, flip phone or Excel, follow the steps, choose the file (.vcf, Excel or CSV), tick who to import, put them in a group and write the message. Handy for simcha invitations.';
   const text = [...pages, prices, extra].filter(Boolean).join('\n\n');
   if (pages.every(Boolean)) facts = { at: Date.now(), text };
   return text;

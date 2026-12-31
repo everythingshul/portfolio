@@ -245,6 +245,19 @@ export async function portalRoutes(env, request, a, path, url, b) {
 
   if (path === '/compose') { const c = await composeInfo(env, a, b); return { recipients: c.recipients, stopped: c.stopped, each: c.each, total: c.total, parts: c.parts, length: c.length }; }
   if (path === '/upload') return uploadImage(env, a, request);
+  // Messages written but not sent yet, kept by the account.
+  if (get && path === '/saved') return { saved: await all(env, 'SELECT id, body, image_url, targets, at FROM saved WHERE account_id = ? ORDER BY at DESC LIMIT 100', a.id) };
+  if (path === '/saved/save') {
+    const body = clean(b.body, 1200), image = b.image_url && /^https:\/\/[^\s"'<>]+$/.test(b.image_url) ? b.image_url : null;
+    if (!body && !image) throw fail('Write a message or add a picture first.');
+    const targets = JSON.stringify({ g: ids(b.groups), n: [...new Set((Array.isArray(b.numbers) ? b.numbers : []).slice(0, 1000).map(phone10).filter(Boolean))] });
+    const had = b.id && await first(env, 'SELECT 1 x FROM saved WHERE id = ? AND account_id = ?', b.id, a.id);
+    if (!had && (await first(env, 'SELECT COUNT(*) c FROM saved WHERE account_id = ?', a.id)).c >= 100) throw fail('You have 100 drafts. Delete some first.');
+    const did = had ? b.id : id();
+    await run(env, 'INSERT OR REPLACE INTO saved (id, account_id, body, image_url, targets, at) VALUES (?,?,?,?,?,?)', did, a.id, body, image, targets, Date.now());
+    return { id: did };
+  }
+  if (path === '/saved/delete') { await run(env, 'DELETE FROM saved WHERE id = ? AND account_id = ?', b.id || '', a.id); return { ok: true }; }
   if (path === '/broadcasts/create') return createBroadcast(env, a, b);
   if (path === '/broadcasts/cancel') { const r = await run(env, `UPDATE broadcasts SET status = 'canceled' WHERE id = ? AND account_id = ? AND status = 'scheduled'`, b.id || '', a.id); if (!r.meta.changes) throw fail('It has already started.'); return { ok: true }; }
   if (get && path === '/broadcasts') return { broadcasts: await all(env, `SELECT id, body, image_url, targets, send_at, status, recipients, credits_each, fee, reply_to, error, repeat_rule, form_id,

@@ -40,6 +40,7 @@
     contacts: '<path d="M6 3h13v18H6zM3 7h3M3 12h3M3 17h3"/><circle cx="12.5" cy="10" r="2.5"/><path d="M9 17a3.5 3.5 0 0 1 7 0"/>',
     tests: '<path d="M22 10 12 5 2 10l10 5 10-5zM6 12.5V17c0 1 3 3 6 3s6-2 6-3v-4.5M22 10v5"/>',
     forms: '<path d="M8 4h11a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8 9h8M8 13h8M8 17h5"/>',
+    messages: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
     history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/>',
     billing: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>',
     account: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
@@ -117,12 +118,12 @@
       if (view === 'reset') v.token = params.get('reset');
       const d = await call('/auth/' + view, v);
       if (view === 'forgot') return toast('If that email has an account, a link is on its way.');
-      setToken(d.token); location.hash = wanted || 'send'; wanted = '';
+      setToken(d.token); location.hash = wanted || 'messages'; wanted = '';
     });
   }
 
   /* ---------- signed in ---------- */
-  const TABS = [['send', 'Send'], ['groups', 'Groups'], ['contacts', 'Contacts'], ['forms', 'Forms'], ['tests', 'Tests'], ['history', 'History'], ['billing', 'Billing'], ['account', 'Account']];
+  const TABS = [['messages', 'Messages'], ['groups', 'Groups'], ['contacts', 'Contacts'], ['forms', 'Forms'], ['tests', 'Tests'], ['billing', 'Billing'], ['account', 'Account']];
   const credits = () => me.account.monthly + (me.account.sub_status === 'past_due' ? 0 : me.account.topup) + me.account.purchased;
 
   /* ---------- time zone: Eastern unless the account says otherwise ---------- */
@@ -386,6 +387,9 @@
     });
   }
 
+  // A sent, scheduled or drafted picture: small in the list, full size when pressed.
+  const thumb = (url) => (url ? `<a class="thumb" href="${esc(url)}" target="_blank" rel="noopener" title="View the picture"><img src="${esc(url)}" alt="Picture in this message" loading="lazy" /></a>` : '');
+
   async function markDialog(form, r) {
     const points = !/%$/.test(r.mark || ''), [, got = '', of = form.questions.length] = (r.mark || '').match(/^([\d.]+) out of ([\d.]+)$/) || [];
     let sent = false;
@@ -448,7 +452,7 @@
       if (n !== seq) return;
       draft.groups = new Set([...draft.groups].filter((id) => groups.some((g) => g.id === id)));
       const tab = () => draft.to || (groups.length ? 'groups' : 'people');   // until one is picked
-      frame('send', `${title('Send a message', `Reach one person, a few, or whole groups.`)}
+      frame('messages', `${title('New message', `Reach one person, a few, or whole groups.`, '<a class="btn-line" href="#messages">Back</a>')}
         <form id="compose" class="compose"><div class="composer">
           <section class="panel"><h2><i>1</i>Who gets it</h2>
             <div class="seg" role="tablist"><button type="button" data-to="groups">Groups</button><button type="button" data-to="people">Single numbers</button></div>
@@ -481,6 +485,7 @@
           <dl class="cost"><div><dt>People</dt><dd id="c-people">0</dd></div><div><dt>Credits each</dt><dd id="c-each">1</dd></div><div class="total"><dt>Total credits</dt><dd id="c-total">0</dd></div><div><dt id="c-afterlabel">Left after sending</dt><dd id="c-after">${num(credits())}</dd></div></dl>
           <p class="fine" id="c-note"></p>
           <button class="btn wide big" type="submit" id="go">Send</button>
+          <button class="btn-line wide" type="button" id="savedraft">Save as draft</button>
         </aside></form>`);
 
       let people = 0, counting = false, stopped = 0, timer, ticket = 0, uploading = false;
@@ -628,6 +633,11 @@
         finally { uploading = false; if (n === seq) { $('#picname').textContent = draft.image ? draft.imageName : 'Add a picture'; $('#nopic').hidden = !draft.image; el.value = ''; paint(); } }
       });
       on('#nopic', 'click', async () => { draft.image = ''; draft.imageName = ''; $('#picname').textContent = 'Add a picture'; $('#nopic').hidden = true; paint(); });
+      on('#savedraft', 'click', async () => {
+        if (!tidy(draft.body) && !draft.image) throw new Error('Write a message or add a picture first.');
+        await call('/saved/save', { id: draft.id, ...data() });
+        draft = blank(); toast('Draft saved.'); location.hash = 'messages?tab=drafts';
+      });
       on('#compose', 'submit', async () => {
         if ($('#num').value.trim()) throw new Error('Press Add for the number you typed, or clear it.');
         if (!tidy(draft.body) && !draft.image) throw new Error('Write a message or add a picture.');
@@ -645,7 +655,8 @@
         const ok = await confirmBox(later ? 'Schedule this message?' : 'Send this message?', `${detail}<br><span class="bubble sample" dir="auto">${esc(shown())}${draft.image ? ' (with your picture)' : ''}</span>`, later ? 'Schedule' : 'Send now');
         if (!ok) return;
         const made = await call('/broadcasts/create', { ...d, consent: draft.consent, ...when });
-        draft = blank(); toast(!later ? 'On its way.' : when.repeat ? `Scheduled. First one: ${date(made.send_at)}.` : made.count > 1 ? `${made.count} messages scheduled.` : 'Scheduled.'); location.hash = 'history';
+        if (draft.id) await call('/saved/delete', { id: draft.id });
+        draft = blank(); toast(!later ? 'On its way.' : when.repeat ? `Scheduled. First one: ${date(made.send_at)}.` : made.count > 1 ? `${made.count} messages scheduled.` : 'Scheduled.'); location.hash = later ? 'messages?tab=scheduled' : 'messages';
       });
       whenFields();
       chips(); recount();
@@ -727,8 +738,11 @@
       if (group && $('#bulk')) $('#bulk').value = group;
     },
 
-    async history() {
-      const n = seq, [{ broadcasts }, { groups }] = await Promise.all([call('/broadcasts'), call('/groups')]);
+    history(params) { location.hash = 'messages'; },
+
+    async messages(params) {
+      const tab = ['scheduled', 'drafts'].includes(params.get('tab')) ? params.get('tab') : 'sent';
+      const n = seq, [{ broadcasts }, { groups }, { saved }] = await Promise.all([call('/broadcasts'), call('/groups'), call('/saved')]);
       if (n !== seq) return;
       const label = { scheduled: 'Scheduled', preparing: 'Starting', sending: 'Sending', sent: 'Sent', failed: 'Failed', canceled: 'Canceled' };
       const to = (b) => {
@@ -737,16 +751,30 @@
         return [...g, ...(nums.length > 3 ? [`${num(nums.length)} single numbers`] : nums.map(fmt))].join(', ');
       };
       const used = (b) => (b.status === 'canceled' || (b.status === 'failed' && !b.sent) ? 0 : (b.recipients - (b.failed || 0)) * b.credits_each + (b.fee || 0));
-      frame('history', `${title('History', 'Every message, including scheduled ones: who it goes to and what it uses.', broadcasts.length ? exportButton('messages') : '')}
-        ${broadcasts.length ? broadcasts.map((b) => `<article class="panel msg"><header><span class="status ${b.status}">${label[b.status] || esc(b.status)}</span><time>${date(b.send_at)}</time></header>
-          ${b.form_id ? '<p class="fine">From a form or test</p>' : ''}<p class="text" dir="auto">${esc(b.body)}</p>${b.image_url ? '<p class="fine">With a picture</p>' : ''}${b.reply_to ? `<p class="fine">Sent by text from ${fmt(b.reply_to)}${b.fee && used(b) ? `. Includes ${plural(b.fee, 'credit')} for the texts back and forth.` : ''}</p>` : ''}<p class="fine" dir="auto">To ${esc(to(b))}</p>
+      const waiting = broadcasts.filter((b) => b.status === 'scheduled').sort((x, y) => x.send_at - y.send_at), done = broadcasts.filter((b) => b.status !== 'scheduled');
+      const shown = tab === 'scheduled' ? waiting : done;
+      const tabs = `<nav class="seg msgtabs" aria-label="Messages">${[['sent', 'Sent', ''], ['scheduled', 'Scheduled', waiting.length], ['drafts', 'Drafts', saved.length]].map(([k, l, c]) => `<a href="#messages?tab=${k}" class="${k === tab ? 'on' : ''}"${k === tab ? ' aria-current="page"' : ''}>${l}${c ? ` (${num(c)})` : ''}</a>`).join('')}</nav>`;
+      const drafts = saved.length ? saved.map((d) => `<article class="panel msg"><header><span class="status">Draft</span><time>${date(d.at)}</time></header>
+          <p class="text" dir="auto">${esc(d.body)}</p>${thumb(d.image_url)}<p class="fine" dir="auto">${to(d) ? `To ${esc(to(d))}` : 'Nobody chosen yet'}</p>
+          <div class="actions"><button class="btn sm" data-open="${d.id}">Open</button><button class="btn-ghost sm danger" data-drop="${d.id}">Delete</button></div></article>`).join('')
+        : empty('No drafts', 'Press “Save as draft” while writing to keep a message for later.');
+      frame('messages', `${title('Messages', '', `${broadcasts.length ? exportButton('messages') : ''} <button class="btn" id="compose-new">${icon('plus')}New</button>`)}
+        ${tabs}${tab === 'drafts' ? drafts : shown.length ? shown.map((b) => `<article class="panel msg"><header><span class="status ${b.status}">${label[b.status] || esc(b.status)}</span><time>${date(b.send_at)}</time></header>
+          ${b.form_id ? '<p class="fine">From a form or test</p>' : ''}<p class="text" dir="auto">${esc(b.body)}</p>${thumb(b.image_url)}${b.reply_to ? `<p class="fine">Sent by text from ${fmt(b.reply_to)}${b.fee && used(b) ? `. Includes ${plural(b.fee, 'credit')} for the texts back and forth.` : ''}</p>` : ''}<p class="fine" dir="auto">To ${esc(to(b))}</p>
           <dl><div><dt>${b.status === 'scheduled' ? 'People' : 'Sent'}</dt><dd>${b.status === 'scheduled' ? num(b.recipients) : `${num(b.sent)} of ${num(b.recipients)}`}</dd></div><div><dt>Credits each</dt><dd>${num(b.credits_each)}</dd></div><div><dt>${b.status === 'scheduled' ? 'Will use' : 'Credits used'}</dt><dd>${num(used(b))}</dd></div></dl>
           ${b.failed ? `<p class="fine">${plural(b.failed, 'text')} failed; those credits were returned.</p>` : ''}${b.error ? `<p class="fine warn">${esc(b.error)}</p>` : ''}
           ${b.status === 'scheduled' && b.repeat_rule ? `<p class="fine">Repeats: ${esc(ruleText(JSON.parse(b.repeat_rule)))}</p>` : ''}
           ${b.status === 'scheduled' ? `<div class="actions"><button class="btn-line sm" data-cancel="${b.id}"${b.repeat_rule ? ' data-series' : ''}>${b.repeat_rule ? 'Stop repeating' : 'Cancel this message'}</button></div>`
             : !b.form_id && ['sent', 'failed', 'canceled'].includes(b.status) ? `<div class="actions"><button class="btn-line sm" data-again="${b.id}">Send again</button></div>` : ''}</article>`).join('')
-          : empty('Nothing sent yet', 'Your messages will show here.', '<a class="btn" href="#send">Send your first message</a>')}`);
+          : tab === 'scheduled' ? empty('Nothing scheduled', 'Messages set for later wait here.') : empty('Nothing sent yet', 'Your messages will show here.')}`);
+      on('#compose-new', 'click', async () => { draft = blank(); location.hash = 'send'; });
+      on('[data-open]', 'click', async (el) => { const d = saved.find((x) => x.id === el.dataset.open); reuse(d, groups); draft.id = d.id; location.hash = 'send'; });
+      on('[data-drop]', 'click', async (el) => { if (!await confirmBox('Delete this draft?', 'It can not be brought back.', 'Delete', true)) return; await call('/saved/delete', { id: el.dataset.drop }); toast('Deleted.'); route(); });
       wireExports(groups);
+      app.querySelectorAll('.thumb').forEach((t) => t.addEventListener('click', (e) => {
+        e.preventDefault();
+        dialog({ title: 'Picture', ok: 'Close', body: `<img class="full" src="${esc(t.href)}" alt="Picture in this message" /><p><a href="${esc(t.href)}" target="_blank" rel="noopener">Open in a new tab</a></p>` });
+      }));
       on('[data-again]', 'click', async (el) => { reuse(broadcasts.find((b) => b.id === el.dataset.again), groups); location.hash = 'send'; });
       on('[data-cancel]', 'click', async (el) => {
         const series = 'series' in el.dataset;
@@ -998,14 +1026,14 @@
     const n = ++seq;
     document.querySelectorAll('dialog').forEach((d) => d.close());
     try {
-      if (raw.get('verify')) { await call('/auth/verify', { token: raw.get('verify') }); toast('Email confirmed.'); location.hash = token ? 'send' : 'login'; return; }
+      if (raw.get('verify')) { await call('/auth/verify', { token: raw.get('verify') }); toast('Email confirmed.'); location.hash = token ? 'messages' : 'login'; return; }
       if (raw.get('reset')) return authView('reset', raw);
       if (!token && name === 'account') wanted = 'account';
       if (!token) return authView(['signup', 'login', 'forgot'].includes(name) ? name : 'login', raw);
       const fresh = await call('/me');
       if (n !== seq) return;
       me = fresh; window.ES.zone = me.account.tz; header();
-      await (views[name] || views.send)(new URLSearchParams(query || ''));
+      await (views[name] || views.messages)(new URLSearchParams(query || ''));
     } catch (e) {
       if (token || !location.hash.startsWith('#login')) app.innerHTML = `<div class="note bad">${esc(e.message)}</div>`;
     }

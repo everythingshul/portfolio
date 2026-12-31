@@ -50,7 +50,7 @@ LANDING = '''<header class="sms-hero">
   <div class="cols">
     <div><h3>Add your people</h3><p>Import the contacts straight from your iPhone, Android, flip phone or Google Contacts and tick who to include, or upload a spreadsheet or paste numbers. Sort them into groups. People can also join by texting your shortcode to <span data-number>our number</span>. You can send to single numbers too.</p></div>
     <div><h3>Write your message</h3><p>Write in English or Hebrew. The credit count updates as you type, so you know the cost before you press send. Add a picture if you like.</p></div>
-    <div><h3>Send now or later</h3><p>Send right away or pick a day and time. Your history shows what went out and what did not.</p></div>
+    <div><h3>Send now or later</h3><p>Send right away or pick a day and time. Your Messages page shows what was sent, what is scheduled and your drafts.</p></div>
   </div>
 </div></section>
 
