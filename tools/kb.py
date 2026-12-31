@@ -340,6 +340,8 @@ add('need_text_blast', ['text blast', 'text blasts', 'sms blast', 'sms blasts', 
     "Yes! Everything Shul Texting sends one message to your whole shul, organization or business. Add your people, put them in groups, and send now or later. You can start free.", p=1, **SMS)
 add('sms_how', ['how does texting work', 'how do i send a mass text', 'how to send a text blast', 'how do i send texts'],
     "Create an account, add or upload your contacts, sort them into groups, then write your message and send it now, schedule it for one or more dates, or set it to repeat daily, weekly or monthly. You see how many credits it uses before you send.", p=2, **SMS)
+add('sms_import', ['import contacts', 'import my contacts', 'contacts from my phone', 'upload contacts from phone', 'google contacts', 'flip phone contacts', 'vcf file', 'simcha invitation', 'send invitations by text', 'invite people by text'],
+    "In the texting portal press Import from a phone. Pick iPhone, Android, Google Contacts, flip phone or Excel, follow the steps, choose the file, tick who to include and write your message. It's an easy way to send simcha invitations.", p=2, **SMS)
 add('sms_join', ['shortcode', 'short code', 'keyword to join', 'join a group by text', 'text to join', 'sign up by text'],
     "Each group can have its own shortcode. People text it to our number to join, and reply STOP any time to leave.", p=1, **SMS)
 add('sms_forms', ['text form', 'sms form', 'forms by text', 'form by text', 'text survey', 'sms survey', 'rsvp by text', 'collect answers by text'],

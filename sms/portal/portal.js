@@ -358,6 +358,16 @@
   const oneSheet = (form, r) => [['', ''], ['Test', form.name], ['Name', r.name], ['Phone', fmt(r.phone)], ['Group', r.groups], ['Date', date(r.at)], ['Status', STATE[r.status]], ['Mark', r.mark], ['Comment', r.mark_note], ['', ''], ['Question', 'Answer'],
     ...form.questions.map((q, i) => [q, r.answers[i]])].slice(1);
 
+  // Import from a phone, then either stay on Contacts or go straight to writing the message to them.
+  async function importPhone(groups) {
+    const r = await window.ESImport.open({ groups, call });
+    if (!r) return;
+    toast(`${plural(r.count, 'contact')} imported.`);
+    if (r.send) { draft.to = 'groups'; draft.groups.add(r.group); }
+    const to = r.send ? 'send' : `contacts?group=${r.group}`;
+    if (location.hash.slice(1) === to) route(); else location.hash = to;
+  }
+
   async function markDialog(form, r) {
     const points = !/%$/.test(r.mark || ''), [, got = '', of = form.questions.length] = (r.mark || '').match(/^([\d.]+) out of ([\d.]+)$/) || [];
     let sent = false;
@@ -432,6 +442,7 @@
               <div class="suggest" id="suggest" hidden></div>
               <label class="check" id="consentline"><input type="checkbox" id="consent"${draft.consent ? ' checked' : ''} /><span>These people agreed to get text messages from me.</span></label>
             </div>
+            <p class="fine impline">Making a simcha? <button type="button" class="linkbtn" data-import>Import the contacts from your phone</button></p>
           </section>
           <section class="panel"><h2><i>2</i>Your message</h2>
             <textarea id="body" dir="auto" maxlength="1200" aria-label="Message" placeholder="Write your message…">${esc(draft.body)}</textarea>
@@ -582,6 +593,7 @@
         if (found.length && /\p{L}/u.test($('#num').value)) choose(found[0]); else addNumbers($('#num').value);
       });
       $('#num').addEventListener('paste', (e) => { const t = e.clipboardData.getData('text'); if (/[\n,;]/.test(t)) { e.preventDefault(); addNumbers(t); } });
+      on('[data-import]', 'click', async () => importPhone([...groups]));
       on('#addnum', 'click', async () => addNumbers($('#num').value));
       on('[data-to]', 'click', async (b) => { draft.to = b.dataset.to; paint(); });
       on('[data-when]', 'click', async (b) => { draft.mode = b.dataset.when; whenFields(); paint(); });
@@ -648,13 +660,14 @@
       const [{ groups }, d] = await Promise.all([call('/groups'), call(`/contacts?group=${encodeURIComponent(group)}&q=${encodeURIComponent(q)}&page=${page}`)]);
       if (n !== seq) return;
       const link = (o) => '#contacts?' + new URLSearchParams({ group, q, page, ...o });
-      frame('contacts', `${title('Contacts', plural(d.total, 'contact'), `<button class="btn" id="new">${icon('plus')}Add contacts</button>`)}
+      frame('contacts', `${title('Contacts', plural(d.total, 'contact'), `<button class="btn-line" data-import>Import from a phone</button> <button class="btn" id="new">${icon('plus')}Add contacts</button>`)}
         <form class="toolbar" id="find"><input name="q" type="search" placeholder="Search name or number" value="${esc(q)}" aria-label="Search" /><select name="group" aria-label="Group">${groupOptions(groups, 'All contacts')}</select><button class="btn-line">Search</button></form>
         <div class="selbar" id="selbar" hidden><b id="selcount"></b><button class="btn sm" id="msg">Send message</button><select id="bulk" aria-label="Group to use">${groupOptions(groups, 'Choose a group')}</select><button class="btn-line sm" id="add">Add to group</button><button class="btn-line sm" id="rem">Remove from group</button><button class="btn-ghost sm danger" id="del">Delete</button></div>
         ${d.contacts.length ? `<div class="panel flush">${table(['<input type="checkbox" id="all" aria-label="Select all" />', 'Name', 'Phone', 'Groups'], d.contacts.map((c, i) => `<tr><td><input type="checkbox" class="pick" value="${c.id}" data-i="${i}" aria-label="Select" /></td><td dir="auto">${esc(fullName(c) || '—')}</td><td class="nowrap">${fmt(c.phone)}${c.stopped ? ' <span class="fine">unsubscribed</span>' : ''}</td><td dir="auto">${esc(c.groups || '—')}</td></tr>`), '')}</div>`
-          : empty(q || group ? 'Nothing found' : 'No contacts yet', q || group ? 'Try another search.' : 'Upload a spreadsheet or paste a list of numbers.')}
+          : empty(q || group ? 'Nothing found' : 'No contacts yet', q || group ? 'Try another search.' : 'Import them from your phone, upload a spreadsheet or paste a list of numbers.')}
         <div class="row">${page > 0 ? `<a class="btn-line sm" href="${link({ page: page - 1 })}">Previous</a>` : ''}${(page + 1) * 50 < d.total ? `<a class="btn-line sm" href="${link({ page: page + 1 })}">Next</a>` : ''}</div>`);
       $('#find select').value = group;
+      on('[data-import]', 'click', async () => importPhone([...groups]));
       on('#find', 'submit', async (f) => { location.hash = link({ ...vals(f), page: 0 }).slice(1); });
       const rows = () => [...app.querySelectorAll('.pick:checked')];
       const bar = () => { const l = rows().length; $('#selbar').hidden = !l; $('#selcount').textContent = `${num(l)} selected`; };

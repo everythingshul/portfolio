@@ -86,15 +86,16 @@ async function saveGroup(env, a, b) {
   if (keyword && !/^[A-Z0-9]{3,20}$/.test(keyword)) throw fail('A shortcode is 3 to 20 letters or numbers, no spaces.');
   if (keyword && RESERVED.includes(keyword)) throw fail('That word is reserved. Choose another shortcode.');
   if (b.id) await ownGroup(env, a, b.id);
+  const gid = b.id || id();
   if (keyword && await first(env, 'SELECT 1 x FROM forms WHERE account_id = ? AND keyword = ?', a.id, keyword)) throw fail('One of your forms uses that word. Choose another.', 409);
   try {
     if (b.id) await run(env, 'UPDATE groups SET name = ?, keyword = ?, welcome = ? WHERE id = ?', name, keyword, welcome, b.id);
-    else await run(env, 'INSERT INTO groups (id, account_id, name, keyword, welcome, created) VALUES (?,?,?,?,?,?)', id(), a.id, name, keyword, welcome, Date.now());
+    else await run(env, 'INSERT INTO groups (id, account_id, name, keyword, welcome, created) VALUES (?,?,?,?,?,?)', gid, a.id, name, keyword, welcome, Date.now());
   } catch (e) {
     if (/UNIQUE/i.test(e.message)) throw fail('That shortcode is taken. Choose another.', 409);
     throw e;
   }
-  return { ok: true };
+  return { ok: true, id: gid };
 }
 
 async function addContacts(env, a, b) {

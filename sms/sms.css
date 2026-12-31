@@ -330,3 +330,30 @@ dialog.builder { width: min(560px, calc(100vw - 20px)); }
 .brand .bubble { grid-column: 1 / -1; }
 .brand .bubble, .bubble.sample { display: block; white-space: pre-wrap; overflow-wrap: anywhere; background: rgba(120, 150, 220, .16); border-radius: 12px; padding: 9px 12px; font-weight: 400; min-height: 40px; max-width: 100%; animation: none; opacity: 1; }
 .brand .bubble img { display: block; max-width: 100%; max-height: 120px; margin-bottom: 6px; border-radius: 6px; }
+
+.impline { margin: 14px 0 0; }
+.linkbtn { background: none; border: 0; padding: 0; font: inherit; color: #6fc8f5; text-decoration: underline; cursor: pointer; }
+dialog.imp { width: min(860px, calc(100vw - 20px)); height: min(820px, calc(100vh - 20px)); max-height: none; padding: 0; }
+dialog.imp[open] { display: flex; }
+.imp-in { display: flex; flex-direction: column; gap: 14px; width: 100%; min-height: 0; padding: 22px; overflow-y: auto; }
+.imp header { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+.imp header h2 { margin: 0; }
+.imp header p { margin: 4px 0 0; }
+.sources { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.sources button { min-height: 64px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; transition: transform .2s, border-color .2s; }
+.sources button:hover { transform: translateY(-2px); }
+.sources button.on { border-color: #25a9ea; background: rgba(37, 169, 234, .14); }
+.imp ol { margin: 0 0 14px; padding-left: 20px; }
+.imp ol li { margin-bottom: 8px; }
+.drop { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 22px; margin: 0; border: 2px dashed var(--line); border-radius: 12px; text-align: center; }
+.drop input { max-width: 100%; }
+.imp-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.imp-tools input { flex: 1 1 200px; width: auto; margin: 0; }
+.imp-list { flex: 1 1 200px; min-height: 180px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.imp-list > p { padding: 12px; }
+.imp-row { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; margin: 0; padding: 11px 14px; border-bottom: 1px solid var(--line); cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 46px; }
+.imp-row input { width: 18px; height: 18px; margin: 0; }
+.imp-row span { overflow-wrap: anywhere; text-align: left; }
+.imp footer .actions { margin-top: 12px; }
+.imp footer select, .imp footer input:not([type=checkbox]) { width: 100%; }
+@media (max-width: 560px) { .imp-in { padding: 14px; } .imp-row { grid-template-columns: auto 1fr; } .imp-row small { grid-column: 2; } .imp footer .actions button { flex: 1; } }
