@@ -40,6 +40,7 @@
     contacts: '<path d="M6 3h13v18H6zM3 7h3M3 12h3M3 17h3"/><circle cx="12.5" cy="10" r="2.5"/><path d="M9 17a3.5 3.5 0 0 1 7 0"/>',
     tests: '<path d="M22 10 12 5 2 10l10 5 10-5zM6 12.5V17c0 1 3 3 6 3s6-2 6-3v-4.5M22 10v5"/>',
     forms: '<path d="M8 4h11a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8 9h8M8 13h8M8 17h5"/>',
+    chats: '<path d="M14 9a2 2 0 0 1-2 2H7l-4 4V4a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2zM18 9h1a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/>',
     messages: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
     history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/>',
     billing: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>',
@@ -123,7 +124,7 @@
   }
 
   /* ---------- signed in ---------- */
-  const TABS = [['messages', 'Messages'], ['groups', 'Groups'], ['contacts', 'Contacts'], ['forms', 'Forms'], ['tests', 'Tests'], ['billing', 'Billing'], ['account', 'Account']];
+  const TABS = [['messages', 'Messages'], ['chats', 'Chats'], ['groups', 'Groups'], ['contacts', 'Contacts'], ['forms', 'Forms'], ['tests', 'Tests'], ['billing', 'Billing'], ['account', 'Account']];
   const credits = () => me.account.monthly + (me.account.sub_status === 'past_due' ? 0 : me.account.topup) + me.account.purchased;
 
   /* ---------- time zone: Eastern unless the account says otherwise ---------- */
@@ -161,7 +162,7 @@
       : !a.verified ? '<div class="note">Confirm your email to start sending. <button class="btn-line sm" id="resend">Send the email again</button></div>'
         : a.sub_status === 'past_due' ? '<div class="note bad">We could not charge your card for your monthly plan. <a href="#billing">Update your card</a></div>' : '';
     app.className = 'app shell';
-    app.innerHTML = `<nav class="side" aria-label="Portal">${TABS.map(([k, l]) => `<a href="#${k}"${k === tab ? ' class="on" aria-current="page"' : ''}>${icon(k)}<span>${l}</span></a>`).join('')}</nav><div class="page">${note}${html}<div class="wish"><button type="button" class="btn-line" id="wish">Want a new feature? Let us know!</button></div></div>`;
+    app.innerHTML = `<nav class="side" aria-label="Portal">${TABS.filter(([k]) => k !== 'chats' || me.account.chat).map(([k, l]) => `<a href="#${k}"${k === tab ? ' class="on" aria-current="page"' : ''}>${icon(k)}<span>${l}</span></a>`).join('')}</nav><div class="page">${note}${html}<div class="wish"><button type="button" class="btn-line" id="wish">Want a new feature? Let us know!</button></div></div>`;
     document.getElementById('wish').onclick = wish;
     on('#resend', 'click', async () => { await call('/resend', {}); toast('Email sent.'); });
   }
@@ -739,6 +740,43 @@
     },
 
     history(params) { location.hash = 'messages'; },
+
+    async chats(params) {
+      const n = seq, phone = params.get('phone') || '';
+      if (!me.account.chat) { location.hash = 'messages'; return; }
+      const load = () => Promise.all([call('/chats'), phone ? call(`/chats/thread?phone=${encodeURIComponent(phone)}`) : null]);
+      const [{ chats }, t] = await load();
+      if (n !== seq) return;
+      const at = (ms) => date(ms);
+      // Short in the list: the time for today, otherwise the day.
+      const short = (ms) => new Intl.DateTimeFormat('en-US', { timeZone: me.account.tz, ...(Date.now() - ms < 20 * 36e5 ? { hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric' }) }).format(ms);
+      const row = (c) => `<a class="chatrow${c.phone === phone ? ' on' : ''}" href="#chats?phone=${encodeURIComponent(c.phone)}" data-find="${esc(`${c.name || ''} ${c.phone} ${fmt(c.phone)}`.toLowerCase())}"><b dir="auto">${esc(c.name || fmt(c.phone))}</b><time>${short(c.at)}</time><span dir="auto">${c.dir === 'out' ? 'You: ' : ''}${esc(c.body || 'Picture')}</span></a>`;
+      const bubble = (m) => `<div class="chatmsg ${m.dir}" dir="auto">${(m.image || '').split(' ').filter(Boolean).map(thumb).join('')}${m.body ? `<p>${esc(m.body)}</p>` : ''}<time>${at(m.at)}${m.status === 'failed' ? ' · Not delivered' : m.status === 'queued' || m.status === 'sending' ? ' · Sending' : ''}</time></div>`;
+      const rowsHtml = (list) => list.map(row).join('') || '<p class="fine">No conversations yet.</p>';
+      frame('chats', `${title('Chats', '')}<div class="chats${phone ? ' open' : ''}">
+        <div class="chatlist"><input type="search" id="findchat" placeholder="Search name or number" aria-label="Search chats" /><div id="chatrows">${rowsHtml(chats)}</div></div>
+        <section class="chatpane">${t ? `<header><a class="btn-ghost sm back" href="#chats">Back</a><div><b dir="auto">${esc(t.name || fmt(t.phone))}</b>${t.name ? `<span class="fine">${fmt(t.phone)}</span>` : ''}</div></header>
+          <div class="chatlog" id="chatlog">${t.messages.map(bubble).join('')}</div>
+          ${t.stopped ? '<p class="fine warn">They texted STOP, so you cannot text them.</p>' : t.reply ? '<form id="chatsend"><textarea id="chattext" rows="2" dir="auto" maxlength="1200" placeholder="Write a message" aria-label="Message" required></textarea><button class="btn">Send</button></form>' : ''}`
+          : '<p class="fine pick">Choose a conversation.</p>'}</section></div>`);
+      const filter = () => { const q = $('#findchat').value.trim().toLowerCase(); app.querySelectorAll('.chatrow').forEach((r) => { r.hidden = !r.dataset.find.includes(q); }); };
+      const pictures = () => app.querySelectorAll('.chatlog .thumb').forEach((el) => { el.onclick = (e) => { e.preventDefault(); dialog({ title: 'Picture', ok: 'Close', body: `<img class="full" src="${esc(el.href)}" alt="Picture in this message" />` }); }; });
+      const down = () => { const log = $('#chatlog'); if (log) log.scrollTop = log.scrollHeight; };
+      // New texts appear by themselves, without disturbing what is being typed.
+      let last = JSON.stringify([chats, t]);
+      const refresh = async () => {
+        const [list, th] = await load();
+        if (n !== seq) return;
+        const now = JSON.stringify([list.chats, th]);
+        if (now === last) return;
+        last = now; $('#chatrows').innerHTML = rowsHtml(list.chats); filter();
+        if (th) { const log = $('#chatlog'), end = log.scrollHeight - log.scrollTop - log.clientHeight < 60; log.innerHTML = th.messages.map(bubble).join(''); pictures(); if (end) down(); }
+      };
+      const again = () => setTimeout(async () => { if (n !== seq || !document.getElementById('chatrows')) return; try { await refresh(); } catch { /* tried again next time */ } again(); }, 6000);
+      $('#findchat').oninput = filter;
+      on('#chatsend', 'submit', async () => { const text = $('#chattext').value; await call('/chats/send', { phone, body: text }); $('#chattext').value = ''; await refresh(); down(); });
+      pictures(); down(); again();
+    },
 
     async messages(params) {
       const tab = ['scheduled', 'drafts'].includes(params.get('tab')) ? params.get('tab') : 'sent';

@@ -1,5 +1,6 @@
 // What a signed-in customer can do. Incoming texts are never returned from here.
 import { fail, id, sha, clean, oneLine, phone10, all, first, run, stmt, settings, limit, email, safeEqual, branded, measure, creditsFor, credits, activeNumber, NUMBER_CENTS } from './lib.js';
+import * as chats from './chats.js';
 import * as forms from './forms.js';
 import * as bill from './billing.js';
 import { audienceSql, RESERVED } from './send.js';
@@ -193,7 +194,7 @@ export async function portalRoutes(env, request, a, path, url, b) {
     const counts = await first(env, `SELECT (SELECT COUNT(*) FROM contacts WHERE account_id = ?1) contacts, (SELECT COUNT(*) FROM groups WHERE account_id = ?1) groups,
       (SELECT COALESCE(SUM(sent),0) FROM broadcasts WHERE account_id = ?1) sent, (SELECT COUNT(*) FROM broadcasts WHERE account_id = ?1 AND status = 'scheduled') scheduled,
       (SELECT COALESCE(-SUM(delta),0) FROM ledger WHERE account_id = ?1 AND at > ?2 AND (reason LIKE 'Sent%' OR reason LIKE 'Returned%')) used30`, a.id, Date.now() - 30 * 864e5);
-    return { account: { email: a.email, name: a.name, org: a.org, verified: !!a.verified, status: a.status, house: !!a.house, monthly: a.monthly_credits, purchased: a.purchased_credits, topup: a.topup_credits, tz: a.tz || ZONE, sms_topup: !!a.sms_topup,
+    return { account: { email: a.email, name: a.name, org: a.org, verified: !!a.verified, status: a.status, house: !!a.house, chat: !!await chats.line(env, a), monthly: a.monthly_credits, purchased: a.purchased_credits, topup: a.topup_credits, tz: a.tz || ZONE, sms_topup: !!a.sms_topup,
       own_number: activeNumber(a), num_status: a.num_status, num_until: a.num_until, num_agreed: !!a.num_agreed, payg: !!a.payg, reload: a.reload_cents,
       plan_id: a.plan_id, plan: a.plan_name, price: a.sub_price, sub_status: a.sub_status, period_end: a.period_end }, counts,
       number: activeNumber(a) || s.sms_number, number_cents: NUMBER_CENTS,
@@ -258,10 +259,13 @@ export async function portalRoutes(env, request, a, path, url, b) {
     return { id: did };
   }
   if (path === '/saved/delete') { await run(env, 'DELETE FROM saved WHERE id = ? AND account_id = ?', b.id || '', a.id); return { ok: true }; }
+  if (get && path === '/chats') return chats.list(env, a, url.searchParams.get('q'));
+  if (get && path === '/chats/thread') return chats.thread(env, a, url.searchParams.get('phone'));
+  if (path === '/chats/send') return chats.send(env, a, b, createBroadcast);
   if (path === '/broadcasts/create') return createBroadcast(env, a, b);
   if (path === '/broadcasts/cancel') { const r = await run(env, `UPDATE broadcasts SET status = 'canceled' WHERE id = ? AND account_id = ? AND status = 'scheduled'`, b.id || '', a.id); if (!r.meta.changes) throw fail('It has already started.'); return { ok: true }; }
   if (get && path === '/broadcasts') return { broadcasts: await all(env, `SELECT id, body, image_url, targets, send_at, status, recipients, credits_each, fee, reply_to, error, repeat_rule, form_id,
-    CASE WHEN status = 'sending' THEN (SELECT COUNT(*) FROM messages m WHERE m.broadcast_id = b.id AND m.status = 'sent') ELSE sent END sent, failed FROM broadcasts b WHERE account_id = ? ORDER BY send_at DESC LIMIT 100`, a.id) };
+    CASE WHEN status = 'sending' THEN (SELECT COUNT(*) FROM messages m WHERE m.broadcast_id = b.id AND m.status = 'sent') ELSE sent END sent, failed FROM broadcasts b WHERE account_id = ? AND chat IS NULL ORDER BY send_at DESC LIMIT 100`, a.id) };
 
   if (get && path === '/billing') return {
     cards: await bill.listCards(env, a),

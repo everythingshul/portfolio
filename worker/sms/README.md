@@ -32,3 +32,5 @@ Pages: `/sms/` (public), `/sms/portal/` (customers), `/sms/admin/` (owner). This
 
 ## Test
 `node tools/test-sms.mjs`
+
+**Chats (owner's rule):** an account with its own number sees every text to and from that number, one conversation per person, broadcasts included. The owner's second no-charge account, "Contact" (`house = 2`), has the shared number's conversations. Other accounts still never see incoming texts (except form answers).

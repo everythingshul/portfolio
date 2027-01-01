@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   terms_version TEXT, terms_at INTEGER, terms_ip TEXT, created INTEGER NOT NULL,
   tz TEXT, topup_credits INTEGER NOT NULL DEFAULT 0, sms_topup INTEGER NOT NULL DEFAULT 1,
   own_number TEXT, num_status TEXT, num_until INTEGER, num_fails INTEGER NOT NULL DEFAULT 0, num_retry INTEGER NOT NULL DEFAULT 0, num_agreed INTEGER,
-  test_status TEXT, test_until INTEGER, test_plan_id TEXT, test_plan_name TEXT, test_price INTEGER, test_fails INTEGER NOT NULL DEFAULT 0, test_retry INTEGER NOT NULL DEFAULT 0, test_students INTEGER NOT NULL DEFAULT 0, test_tests INTEGER NOT NULL DEFAULT 0, house INTEGER NOT NULL DEFAULT 0);
+  test_status TEXT, test_until INTEGER, test_plan_id TEXT, test_plan_name TEXT, test_price INTEGER, test_fails INTEGER NOT NULL DEFAULT 0, test_retry INTEGER NOT NULL DEFAULT 0, test_students INTEGER NOT NULL DEFAULT 0, test_tests INTEGER NOT NULL DEFAULT 0, house INTEGER NOT NULL DEFAULT 0, num_since INTEGER);
 CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, account_id TEXT NOT NULL, kind TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS attempts (k TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS attempts_k ON attempts (k, at);
@@ -28,10 +28,10 @@ CREATE TABLE IF NOT EXISTS group_blocks (group_id TEXT NOT NULL, phone TEXT NOT 
 CREATE TABLE IF NOT EXISTS broadcasts (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, body TEXT NOT NULL, image_url TEXT, targets TEXT NOT NULL, send_at INTEGER NOT NULL,
   status TEXT NOT NULL, recipients INTEGER NOT NULL DEFAULT 0, credits_each INTEGER NOT NULL DEFAULT 0, from_monthly INTEGER NOT NULL DEFAULT 0, from_purchased INTEGER NOT NULL DEFAULT 0,
   from_payg INTEGER NOT NULL DEFAULT 0, payg_cents INTEGER NOT NULL DEFAULT 0, period_end INTEGER, sent INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, error TEXT, created INTEGER NOT NULL,
-  fee INTEGER NOT NULL DEFAULT 0, reply_to TEXT, repeat_rule TEXT, from_topup INTEGER NOT NULL DEFAULT 0, form_id TEXT, brand TEXT);
+  fee INTEGER NOT NULL DEFAULT 0, reply_to TEXT, repeat_rule TEXT, from_topup INTEGER NOT NULL DEFAULT 0, form_id TEXT, brand TEXT, chat INTEGER);
 CREATE INDEX IF NOT EXISTS broadcasts_a ON broadcasts (account_id, created);
 CREATE INDEX IF NOT EXISTS broadcasts_s ON broadcasts (status, send_at);
-CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, broadcast_id TEXT, account_id TEXT, phone TEXT NOT NULL, body TEXT, image_url TEXT, status TEXT NOT NULL DEFAULT 'queued', claimed INTEGER, tries INTEGER NOT NULL DEFAULT 0, error TEXT, sender TEXT);
+CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, broadcast_id TEXT, account_id TEXT, phone TEXT NOT NULL, body TEXT, image_url TEXT, status TEXT NOT NULL DEFAULT 'queued', claimed INTEGER, tries INTEGER NOT NULL DEFAULT 0, error TEXT, sender TEXT, at INTEGER);
 CREATE INDEX IF NOT EXISTS messages_s ON messages (status, id);
 CREATE INDEX IF NOT EXISTS messages_b ON messages (broadcast_id, status);
 CREATE TABLE IF NOT EXISTS inbound (id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT UNIQUE, from_phone TEXT, to_phone TEXT, body TEXT, media_url TEXT, action TEXT, at INTEGER NOT NULL);
@@ -48,3 +48,5 @@ CREATE INDEX IF NOT EXISTS form_runs_f ON form_runs (form_id, started);
 CREATE INDEX IF NOT EXISTS messages_who ON messages (account_id, phone);
 -- Messages saved as drafts in the portal.
 CREATE TABLE IF NOT EXISTS saved (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, body TEXT NOT NULL, image_url TEXT, targets TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS inbound_to ON inbound (to_phone, at);
+CREATE INDEX IF NOT EXISTS messages_from ON messages (sender, phone);

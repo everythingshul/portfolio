@@ -8,14 +8,17 @@ const int = (v, min, max, label) => { const n = Math.round(Number(v)); if (!Numb
 const FOREVER = Date.UTC(2126, 0, 1);
 // The owner's own texting account: an ordinary account (contacts, history, credit ledger) that is never charged.
 // Its credits are filled up here, and only the admin password can make or open it this way.
-async function house(env) {
-  let a = await first(env, 'SELECT * FROM accounts WHERE house = 1') || await first(env, 'SELECT * FROM accounts WHERE email = ?', env.ADMIN_EMAIL);
+// There are two: 1 is the main one, 2 is "Contact", whose chats are the texts to and from the shared number.
+async function house(env, kind) {
+  let a = await first(env, 'SELECT * FROM accounts WHERE house = ?', kind) || (kind === 1 ? await first(env, 'SELECT * FROM accounts WHERE email = ?', env.ADMIN_EMAIL) : null);
   if (!a) {
     const aid = id(), salt = id();
-    await run(env, 'INSERT INTO accounts (id, email, salt, hash, name, org, created) VALUES (?,?,?,?,?,?,?)', aid, env.ADMIN_EMAIL, salt, await sha(salt + id() + id()), 'Everything Shul', 'Everything Shul', Date.now());
+    // Mail for the Contact account still reaches the owner; the random part means nobody can sign up with it first.
+    const mail = kind === 1 ? env.ADMIN_EMAIL : env.ADMIN_EMAIL.replace('@', `+contact-${id().slice(0, 12)}@`);
+    await run(env, 'INSERT INTO accounts (id, email, salt, hash, name, org, created) VALUES (?,?,?,?,?,?,?)', aid, mail, salt, await sha(salt + id() + id()), kind === 1 ? 'Everything Shul' : 'Contact', 'Everything Shul', Date.now());
     a = await first(env, 'SELECT * FROM accounts WHERE id = ?', aid);
   }
-  await run(env, `UPDATE accounts SET house = 1, verified = 1, status = 'active', terms_version = ?, terms_at = ?, test_students = 1000000 WHERE id = ?`, TERMS_VERSION, Date.now(), a.id);
+  await run(env, `UPDATE accounts SET house = ?, verified = 1, status = 'active', terms_version = ?, terms_at = ?, test_students = 1000000 WHERE id = ?`, kind, TERMS_VERSION, Date.now(), a.id);
   const add = 1000000 - a.purchased_credits;
   if (a.purchased_credits < 100000) await env.DB.batch([stmt(env, 'UPDATE accounts SET purchased_credits = purchased_credits + ? WHERE id = ?', add, a.id),
     stmt(env, 'INSERT INTO ledger (account_id, delta, reason, at) VALUES (?,?,?,?)', a.id, add, 'Admin account: no charge', Date.now())]);
@@ -33,7 +36,7 @@ export async function adminRoutes(env, method, path, url, b) {
       (SELECT COALESCE(SUM(amount_cents),0) FROM payments WHERE status = 'paid') revenue`),
       ready: { number: !!(await settings(env)).sms_number, sending: !!env.SMS_API_KEY, webhook: !!env.SMS_WEBHOOK_SECRET, ...(env.MAIN ? await env.MAIN.ready() : { cards: !!env.STRIPE_SECRET_KEY, email: !!env.BREVO_API_KEY }) } };
   }
-  if (path === '/admin/house' && method === 'POST') return house(env);
+  if (path === '/admin/house' && method === 'POST') return house(env, b.contact ? 2 : 1);
   if (path === '/admin/settings' && method === 'GET') return { settings: await settings(env) };
   if (path === '/admin/settings') {
     const out = {};
@@ -68,6 +71,8 @@ export async function adminRoutes(env, method, path, url, b) {
       if (v && v === (await settings(env)).sms_number) throw fail('That is the shared number.');
       if (v && await first(env, 'SELECT 1 x FROM accounts WHERE own_number = ? AND id != ?', v, a.id)) throw fail('Another account has that number.', 409);
       // The owner's own account needs no card: its number works straight away.
+      // Chats show only what came after the number became theirs.
+      if (v && v !== a.own_number) await run(env, 'UPDATE accounts SET num_since = ? WHERE id = ?', Date.now(), a.id);
       if (v && a.house) await run(env, `UPDATE accounts SET own_number = ?, num_status = 'active', num_until = ? WHERE id = ?`, v, FOREVER, a.id);
       else if (v) await run(env, 'UPDATE accounts SET own_number = ? WHERE id = ?', v, a.id);
       else await env.DB.batch([stmt(env, 'UPDATE accounts SET own_number = NULL, num_status = NULL, num_until = NULL, num_fails = 0, num_retry = 0 WHERE id = ?', a.id),

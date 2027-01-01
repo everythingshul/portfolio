@@ -102,7 +102,7 @@ export async function tick(env) {
   const sent = out.filter((x) => x.r.ok).map((x) => x.m.id);
   const again = out.filter((x) => !x.r.ok && x.r.retry && x.m.tries < 6).map((x) => x.m.id);
   const bad = out.filter((x) => !x.r.ok && !again.includes(x.m.id));
-  if (sent.length) await run(env, `UPDATE messages SET status = 'sent', body = NULL WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify(sent));
+  if (sent.length) await run(env, `UPDATE messages SET status = 'sent', at = ? WHERE id IN (SELECT value FROM json_each(?))`, Date.now(), JSON.stringify(sent));
   if (again.length) await run(env, `UPDATE messages SET status = 'queued' WHERE id IN (SELECT value FROM json_each(?))`, JSON.stringify(again));
   if (bad.length) await run(env, `UPDATE messages SET status = 'failed', error = ? WHERE id IN (SELECT value FROM json_each(?))`, bad[0].r.error, JSON.stringify(bad.map((x) => x.m.id)));
   // Finish broadcasts with nothing left, and give back credits for failures.
@@ -206,7 +206,7 @@ export async function webhook(env, request) {
   if (!from || from === ours || (ours && to && to !== ours && !owner)) { await hookNote(env, !from ? `Ignored: it had no sender (${shape})` : 'Ignored: it was not sent to your texting number'); return { ok: true }; }
   await hookNote(env, 'Received');
   const sid = oneLine(m.messageSid, 100) || id();
-  const ins = await run(env, 'INSERT OR IGNORE INTO inbound (sid, from_phone, to_phone, body, media_url, at) VALUES (?,?,?,?,?,?)', sid, from, oneLine(m.to, 20), body, oneLine(Array.isArray(m.mediaUrl) ? m.mediaUrl.join(' ') : m.mediaUrl, 1000), Date.now());
+  const ins = await run(env, 'INSERT OR IGNORE INTO inbound (sid, from_phone, to_phone, body, media_url, at) VALUES (?,?,?,?,?,?)', sid, from, to || oneLine(m.to, 20), body, oneLine(Array.isArray(m.mediaUrl) ? m.mediaUrl.join(' ') : m.mediaUrl, 1000), Date.now());
   if (!ins.meta.changes) return { ok: true, repeat: true };
   // Never let one phone run up automatic replies.
   const recent = (await first(env, 'SELECT COUNT(*) c FROM inbound WHERE from_phone = ? AND at > ?', from, Date.now() - 36e5)).c;
