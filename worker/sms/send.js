@@ -72,7 +72,7 @@ async function balance(env) {
   try {
     const r = await fetch(`${env.SMS_API_BASE}/v1/messages/credits`, { headers: { Authorization: `Bearer ${env.SMS_API_KEY}` } });
     const d = await r.json();
-    return d.creditsRemaining ?? d.balanceRemaining ?? null;
+    return d.balanceRemaining ?? d.creditsRemaining ?? null;   // pay as you go reports dollars
   } catch { return null; }
 }
 
