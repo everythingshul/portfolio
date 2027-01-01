@@ -67,6 +67,15 @@ async function start(env, b) {
   }
 }
 
+// Measuring what the provider really charges (on only while settings.meter is 1): its balance around each batch.
+async function balance(env) {
+  try {
+    const r = await fetch(`${env.SMS_API_BASE}/v1/messages/credits`, { headers: { Authorization: `Bearer ${env.SMS_API_KEY}` } });
+    const d = await r.json();
+    return d.creditsRemaining ?? d.balanceRemaining ?? null;
+  } catch { return null; }
+}
+
 export async function deliver(env, m, number) {
   // Without our own number the provider would pick one on the account, so nothing goes out until it is set.
   if (!env.SMS_API_KEY || !number) return { ok: false, retry: false, error: 'The sending service is not set up yet.' };
@@ -78,8 +87,9 @@ export async function deliver(env, m, number) {
     });
     const d = await res.json().catch(() => ({}));
     if (res.status === 429) return { ok: false, retry: true, error: 'Rate limited' };
+    const { to, message, body, from, ...said } = d;   // what it answered, without numbers or text
     if (!res.ok || d.status === 'failed' || d.success === false || d.error) return { ok: false, retry: false, error: String(d.error || d.message || `Error ${res.status}`).slice(0, 200) };
-    return { ok: true };
+    return { ok: true, said: JSON.stringify(said).replace(/\d{10,}/g, '#').slice(0, 300) };
   } catch (e) {
     // We can't know whether it left, so it is not sent again (no double texts).
     return { ok: false, retry: false, error: 'No answer from the sending service' };
@@ -97,8 +107,14 @@ export async function tick(env) {
   const s = batch.length ? await settings(env) : {}, number = s.sms_number;
   // Every reply from the shared number carries the link too, where there is room.
   for (const m of batch) if (!m.broadcast_id && !m.sender && !(await noLink(env, m.account_id))) m.body = signed(s, m.body, m.image_url);
+  const meter = batch.length && s.meter === '1', before = meter ? await balance(env) : null;
   const out = [];
   for (let i = 0; i < batch.length; i += 5) out.push(...await Promise.all(batch.slice(i, i + 5).map(async (m) => ({ m, r: await deliver(env, m, number) }))));
+  if (meter) {
+    await new Promise((r) => setTimeout(r, 4000));   // let the provider take it off
+    await run(env, 'INSERT INTO meter (at, sizes, before, after, said) VALUES (?,?,?,?,?)', Date.now(),
+      JSON.stringify(batch.map((m) => ({ length: (m.body || '').length, plain: /^[\x20-\x7e\n]*$/.test(m.body || ''), picture: !!m.image_url }))), before, await balance(env), out[0].r.said || out[0].r.error);
+  }
   const sent = out.filter((x) => x.r.ok).map((x) => x.m.id);
   const again = out.filter((x) => !x.r.ok && x.r.retry && x.m.tries < 6).map((x) => x.m.id);
   const bad = out.filter((x) => !x.r.ok && !again.includes(x.m.id));
