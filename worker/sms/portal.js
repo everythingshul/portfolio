@@ -194,7 +194,7 @@ export async function portalRoutes(env, request, a, path, url, b) {
     const counts = await first(env, `SELECT (SELECT COUNT(*) FROM contacts WHERE account_id = ?1) contacts, (SELECT COUNT(*) FROM groups WHERE account_id = ?1) groups,
       (SELECT COALESCE(SUM(sent),0) FROM broadcasts WHERE account_id = ?1) sent, (SELECT COUNT(*) FROM broadcasts WHERE account_id = ?1 AND status = 'scheduled') scheduled,
       (SELECT COALESCE(-SUM(delta),0) FROM ledger WHERE account_id = ?1 AND at > ?2 AND (reason LIKE 'Sent%' OR reason LIKE 'Returned%')) used30`, a.id, Date.now() - 30 * 864e5);
-    return { account: { email: a.email, name: a.name, org: a.org, verified: !!a.verified, status: a.status, house: !!a.house, chat: !!await chats.line(env, a), monthly: a.monthly_credits, purchased: a.purchased_credits, topup: a.topup_credits, tz: a.tz || ZONE, sms_topup: !!a.sms_topup,
+    return { account: { email: a.email, name: a.name, org: a.org, verified: !!a.verified, status: a.status, house: !!a.house, chat: !!await chats.line(env, a), unread: await chats.unread(env, a), monthly: a.monthly_credits, purchased: a.purchased_credits, topup: a.topup_credits, tz: a.tz || ZONE, sms_topup: !!a.sms_topup,
       own_number: activeNumber(a), num_status: a.num_status, num_until: a.num_until, num_agreed: !!a.num_agreed, payg: !!a.payg, reload: a.reload_cents,
       plan_id: a.plan_id, plan: a.plan_name, price: a.sub_price, sub_status: a.sub_status, period_end: a.period_end }, counts,
       number: activeNumber(a) || s.sms_number, number_cents: NUMBER_CENTS,

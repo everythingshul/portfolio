@@ -50,3 +50,5 @@ CREATE INDEX IF NOT EXISTS messages_who ON messages (account_id, phone);
 CREATE TABLE IF NOT EXISTS saved (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, body TEXT NOT NULL, image_url TEXT, targets TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS inbound_to ON inbound (to_phone, at);
 CREATE INDEX IF NOT EXISTS messages_from ON messages (sender, phone);
+-- When each chat conversation was last opened.
+CREATE TABLE IF NOT EXISTS chat_seen (account_id TEXT NOT NULL, phone TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (account_id, phone));

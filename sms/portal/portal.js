@@ -162,7 +162,7 @@
       : !a.verified ? '<div class="note">Confirm your email to start sending. <button class="btn-line sm" id="resend">Send the email again</button></div>'
         : a.sub_status === 'past_due' ? '<div class="note bad">We could not charge your card for your monthly plan. <a href="#billing">Update your card</a></div>' : '';
     app.className = 'app shell';
-    app.innerHTML = `<nav class="side" aria-label="Portal">${TABS.filter(([k]) => k !== 'chats' || me.account.chat).map(([k, l]) => `<a href="#${k}"${k === tab ? ' class="on" aria-current="page"' : ''}>${icon(k)}<span>${l}</span></a>`).join('')}</nav><div class="page">${note}${html}<div class="wish"><button type="button" class="btn-line" id="wish">Want a new feature? Let us know!</button></div></div>`;
+    app.innerHTML = `<nav class="side" aria-label="Portal">${TABS.filter(([k]) => k !== 'chats' || me.account.chat).map(([k, l]) => `<a href="#${k}"${k === tab ? ' class="on" aria-current="page"' : ''}>${icon(k)}<span>${l}</span>${k === 'chats' && me.account.unread ? `<b class="unread">${me.account.unread}</b>` : ''}</a>`).join('')}</nav><div class="page">${note}${html}<div class="wish"><button type="button" class="btn-line" id="wish">Want a new feature? Let us know!</button></div></div>`;
     document.getElementById('wish').onclick = wish;
     on('#resend', 'click', async () => { await call('/resend', {}); toast('Email sent.'); });
   }
@@ -744,13 +744,15 @@
     async chats(params) {
       const n = seq, phone = params.get('phone') || '';
       if (!me.account.chat) { location.hash = 'messages'; return; }
-      const load = () => Promise.all([call('/chats'), phone ? call(`/chats/thread?phone=${encodeURIComponent(phone)}`) : null]);
+      // The open conversation is read first, so the list no longer counts it as unread.
+      const load = async () => { const th = phone ? await call(`/chats/thread?phone=${encodeURIComponent(phone)}`) : null; const { chats: list } = await call('/chats'); me.account.unread = list.filter((c) => c.unread).length; return [{ chats: list }, th]; };
+      const badge = () => { const a = app.querySelector('.side a[href="#chats"]'); if (!a) return; a.querySelector('.unread')?.remove(); if (me.account.unread) a.insertAdjacentHTML('beforeend', `<b class="unread">${me.account.unread}</b>`); };
       const [{ chats }, t] = await load();
       if (n !== seq) return;
       const at = (ms) => date(ms);
       // Short in the list: the time for today, otherwise the day.
       const short = (ms) => new Intl.DateTimeFormat('en-US', { timeZone: me.account.tz, ...(Date.now() - ms < 20 * 36e5 ? { hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric' }) }).format(ms);
-      const row = (c) => `<a class="chatrow${c.phone === phone ? ' on' : ''}" href="#chats?phone=${encodeURIComponent(c.phone)}" data-find="${esc(`${c.name || ''} ${c.phone} ${fmt(c.phone)}`.toLowerCase())}"><b dir="auto">${esc(c.name || fmt(c.phone))}</b><time>${short(c.at)}</time><span dir="auto">${c.dir === 'out' ? 'You: ' : ''}${esc(c.body || 'Picture')}</span></a>`;
+      const row = (c) => `<a class="chatrow${c.phone === phone ? ' on' : ''}${c.unread ? ' new' : ''}" href="#chats?phone=${encodeURIComponent(c.phone)}" data-find="${esc(`${c.name || ''} ${c.phone} ${fmt(c.phone)}`.toLowerCase())}"><b dir="auto">${esc(c.name || fmt(c.phone))}</b><time>${short(c.at)}</time><span dir="auto">${c.dir === 'out' ? 'You: ' : ''}${esc(c.body || 'Picture')}</span>${c.unread ? `<b class="unread" aria-label="${c.unread} unread">${c.unread}</b>` : ''}</a>`;
       const bubble = (m, i) => `<div class="chatmsg ${m.dir}" data-i="${i}" dir="auto">${(m.image || '').split(' ').filter(Boolean).map(thumb).join('')}${m.body ? `<p>${esc(m.body)}</p>` : ''}<time>${at(m.at)}${m.status === 'failed' ? ' · Not delivered' : m.status === 'queued' || m.status === 'sending' ? ' · Sending' : ''}</time><span class="msgdo"><button type="button" data-copy>Copy</button><button type="button" data-forward>Forward</button></span></div>`;
       const rowsHtml = (list) => list.map(row).join('') || '<p class="fine">No conversations yet.</p>';
       frame('chats', `${title('Chats', '')}<div class="chats${phone ? ' open' : ''}">
@@ -759,14 +761,17 @@
           <div class="chatlog" id="chatlog">${t.messages.map(bubble).join('')}</div>
           ${t.stopped ? '<p class="fine warn">They texted STOP, so you cannot text them.</p>' : t.reply ? '<form id="chatsend"><textarea id="chattext" rows="2" dir="auto" maxlength="1200" placeholder="Write a message" aria-label="Message" required></textarea><button class="btn">Send</button></form>' : ''}`
           : '<p class="fine pick">Choose a conversation.</p>'}</section></div>`);
+      badge();
       const filter = () => { const q = $('#findchat').value.trim().toLowerCase(); app.querySelectorAll('.chatrow').forEach((r) => { r.hidden = !r.dataset.find.includes(q); }); };
       const pictures = () => app.querySelectorAll('.chatlog .thumb').forEach((el) => { el.onclick = (e) => { e.preventDefault(); dialog({ title: 'Picture', ok: 'Close', body: `<img class="full" src="${esc(el.href)}" alt="Picture in this message" />` }); }; });
       const down = () => { const log = $('#chatlog'); if (log) log.scrollTop = log.scrollHeight; };
       // New texts appear by themselves, without disturbing what is being typed.
       let last = JSON.stringify([chats, t]), shown = t ? t.messages : [];
       const refresh = async () => {
+        if (document.hidden) return;   // not read while nobody is looking
         const [list, th] = await load();
         if (n !== seq) return;
+        badge();
         const now = JSON.stringify([list.chats, th]);
         if (now === last) return;
         last = now; $('#chatrows').innerHTML = rowsHtml(list.chats); filter();

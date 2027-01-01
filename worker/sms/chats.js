@@ -17,13 +17,19 @@ const rows = (l) => `SELECT from_phone phone, 'in' dir, body, media_url image, a
   UNION ALL SELECT json_extract(b.targets, '$.n[0]'), 'out', b.body, b.image_url, b.send_at, CASE WHEN b.status = 'failed' THEN 'failed' ELSE 'queued' END FROM broadcasts b
     WHERE b.account_id = ?2 AND b.chat = 1 AND b.status IN ('scheduled', 'preparing', 'failed') AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.broadcast_id = b.id)`;
 const args = (l, a) => [l.num, a.id, l.since, Date.now()];
+// Texts that came in after the conversation was last opened.
+const unreadSql = `SUM(t.dir = 'in' AND t.at > COALESCE((SELECT s.at FROM chat_seen s WHERE s.account_id = ?2 AND s.phone = t.phone), 0))`;
+export async function unread(env, a) {
+  const l = await line(env, a);
+  return l ? (await first(env, `SELECT COUNT(*) c FROM (SELECT ${unreadSql} n FROM (${rows(l)}) t GROUP BY t.phone) WHERE n > 0`, ...args(l, a))).c : 0;
+}
 const name = `(SELECT trim(COALESCE(first, '') || ' ' || COALESCE(last, '')) FROM contacts c WHERE c.account_id = ?2 AND c.phone = t.phone) name`;
 
 export async function list(env, a, q) {
   const l = await line(env, a);
   if (!l) return { chats: [] };
   const like = '%' + String(q || '').replace(/[%_]/g, '').slice(0, 60) + '%';
-  return { chats: await all(env, `SELECT * FROM (SELECT t.phone, t.dir, t.body, t.image, MAX(t.at) at, ${name} FROM (${rows(l)}) t GROUP BY t.phone)
+  return { chats: await all(env, `SELECT * FROM (SELECT t.phone, t.dir, t.body, t.image, MAX(t.at) at, ${unreadSql} unread, ${name} FROM (${rows(l)}) t GROUP BY t.phone)
     WHERE phone LIKE ?5 OR COALESCE(name, '') LIKE ?5 ORDER BY at DESC LIMIT 200`, ...args(l, a), like) };
 }
 
@@ -32,6 +38,9 @@ export async function thread(env, a, phone) {
   if (!l) throw fail('Chats need your own number.', 403);
   const p = String(phone || '').slice(0, 30);
   const messages = (await all(env, `SELECT * FROM (${rows(l)}) t WHERE t.phone = ?5 ORDER BY at DESC LIMIT 300`, ...args(l, a), p)).reverse();
+  // Opening it marks it read, up to the newest text shown.
+  const newest = messages.reduce((n, m) => (m.dir === 'in' && m.at > n ? m.at : n), 0);
+  if (newest) await run(env, 'INSERT INTO chat_seen (account_id, phone, at) VALUES (?,?,?) ON CONFLICT (account_id, phone) DO UPDATE SET at = excluded.at WHERE excluded.at > chat_seen.at', a.id, p, newest);
   const who = await first(env, "SELECT trim(COALESCE(first, '') || ' ' || COALESCE(last, '')) name FROM contacts WHERE account_id = ? AND phone = ?", a.id, p);
   return { phone: p, name: who?.name || '', messages, stopped: !!await first(env, 'SELECT 1 x FROM optouts WHERE phone = ?', p), reply: !!phone10(p) };
 }
