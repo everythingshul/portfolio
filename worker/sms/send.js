@@ -109,7 +109,7 @@ export async function tick(env) {
   for (const m of batch) if (!m.broadcast_id && !m.sender && !(await noLink(env, m.account_id))) m.body = signed(s, m.body, m.image_url);
   const meter = batch.length && s.meter === '1', before = meter ? await balance(env) : null;
   // Which of these are the first from that number to that person (the provider adds an opt-out line to those).
-  const firsts = meter ? await Promise.all(batch.map(async (m) => !await first(env, "SELECT 1 x FROM messages WHERE phone = ? AND COALESCE(sender, '') = ? AND status = 'sent' AND id < ?", m.phone, m.sender || '', m.id))) : [];
+  const firsts = meter ? await Promise.all(batch.map(async (m) => !await first(env, "SELECT 1 x FROM messages WHERE sender IS ? AND phone = ? AND status = 'sent' AND id < ?", m.sender || null, m.phone, m.id))) : [];
   const out = [];
   for (let i = 0; i < batch.length; i += 5) out.push(...await Promise.all(batch.slice(i, i + 5).map(async (m) => ({ m, r: await deliver(env, m, number) }))));
   if (meter) {
