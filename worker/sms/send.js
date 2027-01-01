@@ -108,12 +108,14 @@ export async function tick(env) {
   // Every reply from the shared number carries the link too, where there is room.
   for (const m of batch) if (!m.broadcast_id && !m.sender && !(await noLink(env, m.account_id))) m.body = signed(s, m.body, m.image_url);
   const meter = batch.length && s.meter === '1', before = meter ? await balance(env) : null;
+  // Which of these are the first from that number to that person (the provider adds an opt-out line to those).
+  const firsts = meter ? await Promise.all(batch.map(async (m) => !await first(env, "SELECT 1 x FROM messages WHERE phone = ? AND COALESCE(sender, '') = ? AND status = 'sent' AND id < ?", m.phone, m.sender || '', m.id))) : [];
   const out = [];
   for (let i = 0; i < batch.length; i += 5) out.push(...await Promise.all(batch.slice(i, i + 5).map(async (m) => ({ m, r: await deliver(env, m, number) }))));
   if (meter) {
     await new Promise((r) => setTimeout(r, 4000));   // let the provider take it off
     await run(env, 'INSERT INTO meter (at, sizes, before, after, said) VALUES (?,?,?,?,?)', Date.now(),
-      JSON.stringify(batch.map((m) => ({ length: (m.body || '').length, plain: /^[\x20-\x7e\n]*$/.test(m.body || ''), picture: !!m.image_url }))), before, await balance(env), out[0].r.said || out[0].r.error);
+      JSON.stringify(batch.map((m, i) => ({ first: firsts[i], length: (m.body || '').length, plain: /^[\x20-\x7e\n]*$/.test(m.body || ''), picture: !!m.image_url }))), before, await balance(env), out[0].r.said || out[0].r.error);
   }
   const sent = out.filter((x) => x.r.ok).map((x) => x.m.id);
   const again = out.filter((x) => !x.r.ok && x.r.retry && x.m.tries < 6).map((x) => x.m.id);
