@@ -751,7 +751,7 @@
       // Short in the list: the time for today, otherwise the day.
       const short = (ms) => new Intl.DateTimeFormat('en-US', { timeZone: me.account.tz, ...(Date.now() - ms < 20 * 36e5 ? { hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric' }) }).format(ms);
       const row = (c) => `<a class="chatrow${c.phone === phone ? ' on' : ''}" href="#chats?phone=${encodeURIComponent(c.phone)}" data-find="${esc(`${c.name || ''} ${c.phone} ${fmt(c.phone)}`.toLowerCase())}"><b dir="auto">${esc(c.name || fmt(c.phone))}</b><time>${short(c.at)}</time><span dir="auto">${c.dir === 'out' ? 'You: ' : ''}${esc(c.body || 'Picture')}</span></a>`;
-      const bubble = (m) => `<div class="chatmsg ${m.dir}" dir="auto">${(m.image || '').split(' ').filter(Boolean).map(thumb).join('')}${m.body ? `<p>${esc(m.body)}</p>` : ''}<time>${at(m.at)}${m.status === 'failed' ? ' · Not delivered' : m.status === 'queued' || m.status === 'sending' ? ' · Sending' : ''}</time></div>`;
+      const bubble = (m, i) => `<div class="chatmsg ${m.dir}" data-i="${i}" dir="auto">${(m.image || '').split(' ').filter(Boolean).map(thumb).join('')}${m.body ? `<p>${esc(m.body)}</p>` : ''}<time>${at(m.at)}${m.status === 'failed' ? ' · Not delivered' : m.status === 'queued' || m.status === 'sending' ? ' · Sending' : ''}</time><span class="msgdo"><button type="button" data-copy>Copy</button><button type="button" data-forward>Forward</button></span></div>`;
       const rowsHtml = (list) => list.map(row).join('') || '<p class="fine">No conversations yet.</p>';
       frame('chats', `${title('Chats', '')}<div class="chats${phone ? ' open' : ''}">
         <div class="chatlist"><input type="search" id="findchat" placeholder="Search name or number" aria-label="Search chats" /><div id="chatrows">${rowsHtml(chats)}</div></div>
@@ -763,18 +763,47 @@
       const pictures = () => app.querySelectorAll('.chatlog .thumb').forEach((el) => { el.onclick = (e) => { e.preventDefault(); dialog({ title: 'Picture', ok: 'Close', body: `<img class="full" src="${esc(el.href)}" alt="Picture in this message" />` }); }; });
       const down = () => { const log = $('#chatlog'); if (log) log.scrollTop = log.scrollHeight; };
       // New texts appear by themselves, without disturbing what is being typed.
-      let last = JSON.stringify([chats, t]);
+      let last = JSON.stringify([chats, t]), shown = t ? t.messages : [];
       const refresh = async () => {
         const [list, th] = await load();
         if (n !== seq) return;
         const now = JSON.stringify([list.chats, th]);
         if (now === last) return;
         last = now; $('#chatrows').innerHTML = rowsHtml(list.chats); filter();
-        if (th) { const log = $('#chatlog'), end = log.scrollHeight - log.scrollTop - log.clientHeight < 60; log.innerHTML = th.messages.map(bubble).join(''); pictures(); if (end) down(); }
+        if (th) { const log = $('#chatlog'), end = log.scrollHeight - log.scrollTop - log.clientHeight < 60; shown = th.messages; log.innerHTML = shown.map(bubble).join(''); pictures(); if (end) down(); }
       };
-      const again = () => setTimeout(async () => { if (n !== seq || !document.getElementById('chatrows')) return; try { await refresh(); } catch { /* tried again next time */ } again(); }, 6000);
+      const again = () => setTimeout(async () => { if (n !== seq || !document.getElementById('chatrows')) return; try { await refresh(); } catch { /* tried again next time */ } again(); }, shown.some((m) => m.status === 'queued' || m.status === 'sending') ? 1500 : 4000);
       $('#findchat').oninput = filter;
-      on('#chatsend', 'submit', async () => { const text = $('#chattext').value; await call('/chats/send', { phone, body: text }); $('#chattext').value = ''; await refresh(); down(); });
+      // What is written appears at once, marked Sending until it has gone.
+      const form = $('#chatsend');
+      if (form) {
+        const box = $('#chattext'), button = form.querySelector('button');
+        box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); form.requestSubmit(); } });
+        form.onsubmit = async (e) => {
+          e.preventDefault();
+          const text = box.value.trim();
+          if (!text || button.disabled) return;
+          button.disabled = true; box.value = '';
+          $('#chatlog').insertAdjacentHTML('beforeend', bubble({ dir: 'out', body: text, at: Date.now(), status: 'sending' }, shown.length)); down();
+          try { await call('/chats/send', { phone, body: text }); } catch (err) { box.value = text; toast(err.message, true); }
+          last = ''; button.disabled = false;
+          try { await refresh(); } catch { /* the next check shows it */ }
+          down();
+        };
+      }
+      // Copy or forward any message. Forwarding opens a new message with it filled in, to choose who gets it.
+      const plain = (m) => { let x = (m.body || '').replace(/\n\n-\nSent with everythingshul\.com\/sms$/, ''); const head = `${me.account.org}: `; if (m.dir === 'out' && x.startsWith(head)) x = x.slice(head.length); return x; };
+      const log = $('#chatlog');
+      if (log) log.onclick = async (e) => {
+        const b = e.target.closest('[data-copy], [data-forward]'), m = b && shown[b.closest('.chatmsg').dataset.i];
+        if (!m) return;
+        const picture = (m.image || '').split(' ').find(Boolean) || '';
+        if (b.hasAttribute('data-copy')) {
+          try { await navigator.clipboard.writeText(m.body || picture); toast('Copied.'); } catch { toast('Could not copy.', true); }
+        } else {
+          draft = blank(); draft.body = plain(m); draft.image = picture; draft.imageName = picture ? 'Same picture' : ''; location.hash = 'send';
+        }
+      };
       pictures(); down(); again();
     },
 
